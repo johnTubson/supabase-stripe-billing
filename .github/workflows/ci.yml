@@ -33,4 +33,7 @@ jobs:
       - run: pnpm db:start
       - run: pnpm env:local
       - run: pnpm test:db
+      - run: pnpm test:mutation
+      - name: Check that the generated database types are current
+        run: pnpm db:types && git diff --exit-code src/server/db/database.types.ts
       - run: pnpm test:integration
