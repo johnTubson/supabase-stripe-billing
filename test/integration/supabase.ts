@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { Client as PostgresClient, type QueryResultRow } from 'pg';
 
 import { parseServerEnv } from '@/server/config/parse-server-env';
 import type { Database } from '@/server/db/database.types';
@@ -26,6 +27,22 @@ function connect(key: string): Client {
 }
 
 export const service = connect(env.SUPABASE_SECRET_KEY);
+
+export const LOCAL_DATABASE_URL = 'postgresql://postgres:postgres@127.0.0.1:54322/postgres';
+
+/** For the private schema, which the API does not expose. */
+export async function query(sql: string, values: readonly unknown[]): Promise<QueryResultRow[]> {
+  const client = new PostgresClient({
+    connectionString: LOCAL_DATABASE_URL,
+    statement_timeout: 10_000,
+  });
+  await client.connect();
+  try {
+    return (await client.query<QueryResultRow>(sql, [...values])).rows;
+  } finally {
+    await client.end();
+  }
+}
 
 const createdUsers: string[] = [];
 const createdTeams: string[] = [];

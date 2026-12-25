@@ -3,11 +3,16 @@ import { setTimeout } from 'node:timers/promises';
 import { Client } from 'pg';
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { cleanUp, createCustomers, createTeam, createUser, service } from './supabase';
+import {
+  cleanUp,
+  createCustomers,
+  createTeam,
+  createUser,
+  LOCAL_DATABASE_URL,
+  service,
+} from './supabase';
 
 afterAll(cleanUp);
-
-const LOCAL_DATABASE_URL = 'postgresql://postgres:postgres@127.0.0.1:54322/postgres';
 
 /** Opens a transaction that runs with the same role and claims as an API request. */
 async function beginAs(userId: string): Promise<Client> {
