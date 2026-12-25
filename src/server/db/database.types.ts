@@ -222,7 +222,7 @@ export type Database = {
       create_project: { Args: { p_name: string; p_org: string }; Returns: string };
       fail_sync_job: {
         Args: { p_customer: string; p_error_code: string; p_lease_token: string };
-        Returns: undefined;
+        Returns: string;
       };
       get_org_access: {
         Args: { p_org: string };
@@ -233,7 +233,7 @@ export type Database = {
         }[];
       };
       ingest_stripe_event: {
-        Args: { p_customer: string; p_id: string; p_type: string };
+        Args: { p_customer?: string; p_id: string; p_type: string };
         Returns: string;
       };
       remove_member: { Args: { p_org: string; p_user: string }; Returns: undefined };

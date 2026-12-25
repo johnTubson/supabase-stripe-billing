@@ -1,6 +1,6 @@
 -- Concurrent cases need several connections and live in test/integration.
 begin;
-select plan(27);
+select plan(30);
 
 insert into public.organizations (id, name) values
   ('a0000000-0000-4000-8000-000000000000', 'A'), ('b0000000-0000-4000-8000-000000000000', 'B');
@@ -71,7 +71,7 @@ select public.request_sync('cus_test_a', 'webhook') as ignore \gset
 select throws_ok(
   $$ select public.apply_customer_snapshot('cus_test_a', pg_temp.claim(), pg_temp.sub('past_due')) $$,
   '23514', null, 'past_due without a start date is rejected');
-select public.fail_sync_job('cus_test_a', pg_temp.claim(), 'stripe_timeout') as ignore \gset
+select is(public.fail_sync_job('cus_test_a', pg_temp.claim(), 'stripe_timeout'), 'retrying', 'a failed job is retried');
 select is(pg_temp.claim(), null, 'a failed job waits before retrying');
 select results_eq(
   $$ select last_error, next_attempt_at between now() + interval '5 seconds' and now() + interval '10 seconds'
@@ -81,6 +81,10 @@ select results_eq(
 update private.sync_queue set attempts = 7, next_attempt_at = now();
 insert into tok values ('eighth', pg_temp.claim(-1));
 select isnt((select token from tok where name = 'eighth'), null, 'the eighth attempt runs');
+select is(public.fail_sync_job('cus_test_a', gen_random_uuid(), 'x'), 'lease_lost', 'only the lease holder can fail a job');
+select is(public.fail_sync_job('cus_test_a', (select token from tok where name = 'eighth'), 'x'),
+  'stopped', 'the worker is told when a job stops');
+update private.sync_queue set next_attempt_at = now();
 select is(pg_temp.claim(), null, 'there is no ninth attempt');
 select public.ingest_stripe_event('evt_5', 't', 'cus_test_a') as ignore \gset
 select isnt(pg_temp.claim(), null, 'a new event restarts a stopped job');

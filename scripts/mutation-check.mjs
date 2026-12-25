@@ -106,6 +106,8 @@ const BODY_EDITS = [
   ['public.ingest_stripe_event(text,text,text)', 'v_rows = 0', 'false'],
   ['public.claim_sync_jobs(integer,integer,text)', 'q.lease_expires_at is null or', 'true or'],
   ['public.claim_sync_jobs(integer,integer,text)', 'q.attempts < 8', 'true'],
+  ['public.fail_sync_job(text,uuid,text)', 'and q.lease_token = p_lease_token', ''],
+  ['public.fail_sync_job(text,uuid,text)', 'f.attempts >= 8', 'f.attempts > 8'],
   ['public.apply_customer_snapshot(text,uuid,jsonb)', 'and q.lease_token = p_lease_token', ''],
   [
     'public.apply_customer_snapshot(text,uuid,jsonb)',

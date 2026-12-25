@@ -13,7 +13,9 @@ language sql set search_path = '' as $$
     next_attempt_at = now();
 $$;
 
-create function public.ingest_stripe_event(p_id text, p_type text, p_customer text) returns text
+create function public.ingest_stripe_event(
+  p_id text, p_type text, p_customer text default null
+) returns text
 language plpgsql set search_path = '' as $$
 declare
   v_known boolean;
@@ -122,16 +124,24 @@ begin
 end;
 $$;
 
+-- Returns 'stopped' when claim_sync_jobs will not hand the job out again, so the worker can alert.
 create function public.fail_sync_job(
   p_customer text, p_lease_token uuid, p_error_code text
-) returns void
+) returns text
 language sql set search_path = '' as $$
-  update private.sync_queue q set
-    lease_token = null, leased_seq = null, lease_expires_at = null,
-    last_error = left(p_error_code, 100),
-    next_attempt_at = now()
-      + make_interval(secs => least(3600, 5 * power(2, q.attempts)) * (0.5 + random() / 2))
-  where q.stripe_customer_id = p_customer and q.lease_token = p_lease_token;
+  with failed as (
+    update private.sync_queue q set
+      lease_token = null, leased_seq = null, lease_expires_at = null,
+      last_error = left(p_error_code, 100),
+      next_attempt_at = now()
+        + make_interval(secs => least(3600, 5 * power(2, q.attempts)) * (0.5 + random() / 2))
+    where q.stripe_customer_id = p_customer and q.lease_token = p_lease_token
+    returning q.attempts
+  )
+  select coalesce(
+    (select case when f.attempts >= 8 then 'stopped' else 'retrying' end from failed f),
+    'lease_lost'
+  );
 $$;
 
 revoke execute on function
