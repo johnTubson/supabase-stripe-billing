@@ -1,0 +1,10 @@
+.next
+node_modules
+coverage
+pnpm-lock.yaml
+next-env.d.ts
+AGENTS.md
+docs/PLAN*.md
+supabase/.temp
+supabase/config.jsonc
+src/server/db/database.types.ts
