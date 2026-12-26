@@ -224,6 +224,13 @@ export type Database = {
         Args: { p_customer: string; p_error_code: string; p_lease_token: string };
         Returns: string;
       };
+      get_billing_account: {
+        Args: { p_org: string; p_user: string };
+        Returns: {
+          pro_price_id: string;
+          stripe_customer_id: string;
+        }[];
+      };
       get_org_access: {
         Args: { p_org: string };
         Returns: {
@@ -236,8 +243,16 @@ export type Database = {
         Args: { p_customer?: string; p_id: string; p_type: string };
         Returns: string;
       };
+      queue_differences: {
+        Args: { p_delay_seconds: number; p_subscriptions: Json };
+        Returns: number;
+      };
       remove_member: { Args: { p_org: string; p_user: string }; Returns: undefined };
-      request_sync: { Args: { p_customer: string; p_reason: string }; Returns: undefined };
+      request_sync: {
+        Args: { p_customer: string; p_delay_seconds?: number; p_reason: string };
+        Returns: undefined;
+      };
+      save_billing_customer: { Args: { p_customer: string; p_org: string }; Returns: string };
     };
     Enums: {
       org_role: 'owner' | 'admin' | 'member';

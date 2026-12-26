@@ -1,16 +1,22 @@
 -- Rule: a Stripe event is a signal to refetch a customer, never the data that gets written.
 
-create function public.request_sync(p_customer text, p_reason text) returns void
+-- A reconcile waits before it runs. If the webhook was only slow it lands first and takes over the
+-- job, so the difference is not logged as drift.
+create function public.request_sync(
+  p_customer text, p_reason text, p_delay_seconds integer default 0
+) returns void
 language sql set search_path = '' as $$
-  insert into private.sync_queue as q (stripe_customer_id, reason)
-  values (p_customer, p_reason)
+  insert into private.sync_queue as q (stripe_customer_id, reason, next_attempt_at)
+  values (p_customer, p_reason, now() + make_interval(secs => p_delay_seconds))
   on conflict (stripe_customer_id) do update set
     requested_seq = q.requested_seq + 1,
     -- A pending webhook already explains the difference, so it must not be logged as drift.
     reason = case when q.requested_seq > q.done_seq and excluded.reason = 'reconcile'
                   then q.reason else excluded.reason end,
     attempts = 0,
-    next_attempt_at = now();
+    next_attempt_at = case when q.requested_seq > q.done_seq
+                           then least(q.next_attempt_at, excluded.next_attempt_at)
+                           else excluded.next_attempt_at end;
 $$;
 
 create function public.ingest_stripe_event(
@@ -145,14 +151,14 @@ language sql set search_path = '' as $$
 $$;
 
 revoke execute on function
-  public.request_sync(text, text),
+  public.request_sync(text, text, integer),
   public.ingest_stripe_event(text, text, text),
   public.claim_sync_jobs(integer, integer, text),
   public.apply_customer_snapshot(text, uuid, jsonb),
   public.fail_sync_job(text, uuid, text)
 from public, anon, authenticated;
 grant execute on function
-  public.request_sync(text, text),
+  public.request_sync(text, text, integer),
   public.ingest_stripe_event(text, text, text),
   public.claim_sync_jobs(integer, integer, text),
   public.apply_customer_snapshot(text, uuid, jsonb),

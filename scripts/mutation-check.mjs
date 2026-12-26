@@ -115,7 +115,29 @@ const BODY_EDITS = [
     'done_seq = requested_seq',
   ],
   ['public.apply_customer_snapshot(text,uuid,jsonb)', "v_job.reason = 'reconcile'", 'true'],
-  ['public.request_sync(text,text)', 'q.requested_seq > q.done_seq and', 'false and'],
+  ['public.request_sync(text,text,integer)', 'q.requested_seq > q.done_seq and', 'false and'],
+  [
+    'public.request_sync(text,text,integer)',
+    'least(q.next_attempt_at, excluded.next_attempt_at)',
+    'excluded.next_attempt_at',
+  ],
+  ['public.request_sync(text,text,integer)', 'else excluded.next_attempt_at', 'else now()'],
+  ['public.get_billing_account(uuid,uuid)', "('owner', 'admin')", "('owner', 'admin', 'member')"],
+  ['public.get_billing_account(uuid,uuid)', 'm.user_id = p_user', 'true'],
+  [
+    'public.save_billing_customer(uuid,text)',
+    'stripe_customer_id = c.stripe_customer_id',
+    'stripe_customer_id = excluded.stripe_customer_id',
+  ],
+  ['public.queue_differences(jsonb,integer)', "s.status <> 'canceled'", 'true'],
+  ['public.queue_differences(jsonb,integer)', "s.status <> 'canceled'", 'false'],
+  ['public.queue_differences(jsonb,integer)', 'or s.id is null', ''],
+  ['public.queue_differences(jsonb,integer)', '(s.status,', '(r.status,'],
+  ...['price_id', 'cancel_at_period_end', 'current_period_end', 'past_due_since'].map((column) => [
+    'public.queue_differences(jsonb,integer)',
+    `s.${column}`,
+    `r.${column}`,
+  ]),
 ];
 
 async function bodyEdit([signature, from, to]) {
