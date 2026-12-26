@@ -59,17 +59,23 @@ export async function createUser(): Promise<TestUser> {
   return { id: created.data.user.id, client, accessToken: signedIn.data.session.access_token };
 }
 
-export async function createTeam(owner: TestUser): Promise<TestTeam> {
+/** A team that has never opened checkout. */
+export async function createFreeTeam(owner: TestUser): Promise<string> {
   const team = await owner.client
     .rpc('create_organization', { p_name: 'Test team' })
     .throwOnError();
   createdTeams.push(team.data);
+  return team.data;
+}
+
+export async function createTeam(owner: TestUser): Promise<TestTeam> {
+  const orgId = await createFreeTeam(owner);
   const customerId = `cus_${randomUUID()}`;
   await service
     .from('billing_customers')
-    .insert({ org_id: team.data, stripe_customer_id: customerId })
+    .insert({ org_id: orgId, stripe_customer_id: customerId })
     .throwOnError();
-  return { orgId: team.data, customerId };
+  return { orgId, customerId };
 }
 
 /** For bulk fixtures that need no owner. */

@@ -2,85 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { handleStripeWebhook } from '@/server/billing/stripe-webhook';
-import { createSyncStore, type SyncStore } from '@/server/billing/sync-store';
-import { handleSyncTrigger } from '@/server/billing/sync-trigger';
-import { createSyncWorker, type SyncWorker } from '@/server/billing/sync-worker';
-import { createServiceClient } from '@/server/db/service-client';
-import type { LogFields, LogLevel } from '@/server/logging/logger';
-import type { StripeGateway, SubscriptionStatus } from '@/server/stripe/gateway';
-import { createStripeGateway } from '@/server/stripe/stripe-gateway';
+import { createSyncStore } from '@/server/billing/sync-store';
+import type { SubscriptionStatus } from '@/server/stripe/gateway';
 
-import {
-  eventBody,
-  FakeStripe,
-  sign,
-  stripeError,
-  WEBHOOK_SECRET,
-  webhookRequest,
-} from '../support/fake-stripe';
-import { cleanUp, createCustomers, env, query, service } from './supabase';
+import { eventBody, FakeStripe, sign, stripeError, webhookRequest } from '../support/fake-stripe';
+import { cleanUp, createCustomers, query, service } from './supabase';
+import { SYNC_SECRET, TestApp } from './test-app';
 
 afterAll(cleanUp);
-
-const SYNC_SECRET = 'x'.repeat(32);
-
-/** One running copy of the app. Several can share a Stripe and the database, as in production. */
-class TestApp {
-  readonly logs: (LogFields & { level: LogLevel; event: string })[] = [];
-  private readonly background: Promise<void>[] = [];
-  private readonly stripe: StripeGateway;
-  private readonly store: SyncStore;
-  private readonly worker: SyncWorker;
-
-  constructor(
-    fake: FakeStripe,
-    { leaseSeconds = 60, requestTimeoutMs = 250, supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL } = {},
-  ) {
-    this.stripe = createStripeGateway({
-      secretKey: 'sk_test_example',
-      webhookSecret: WEBHOOK_SECRET,
-      requestTimeoutMs,
-      fetch: fake.fetch,
-    });
-    const client = createServiceClient(supabaseUrl, env.SUPABASE_SECRET_KEY);
-    this.store = createSyncStore(client, leaseSeconds);
-    this.worker = createSyncWorker({ store: this.store, stripe: this.stripe, log: this.log });
-  }
-
-  private readonly log = (level: LogLevel, event: string, fields: LogFields = {}): void => {
-    this.logs.push({ ...fields, level, event });
-  };
-
-  private readonly defer = (work: () => Promise<void>): void => {
-    this.background.push(work());
-  };
-
-  receive(request: Request): Promise<Response> {
-    const { stripe, store, worker, log, defer } = this;
-    return handleStripeWebhook(request, { stripe, store, worker, log, defer });
-  }
-
-  triggerSweep(authorization = `Bearer ${SYNC_SECRET}`): Response {
-    const request = new Request('http://localhost/api/internal/sync', {
-      method: 'POST',
-      headers: { authorization },
-    });
-    return handleSyncTrigger(request, {
-      secret: SYNC_SECRET,
-      worker: this.worker,
-      defer: this.defer,
-    });
-  }
-
-  async settle(): Promise<void> {
-    while (this.background.length > 0) await Promise.all(this.background.splice(0));
-  }
-
-  outcomes(event: string): unknown[] {
-    return this.logs.filter((line) => line.event === event).map((line) => line.outcome);
-  }
-}
 
 let stripe: FakeStripe;
 let customer: string;
