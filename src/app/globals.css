@@ -1,26 +1,56 @@
 @import 'tailwindcss';
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light dark;
+  --page: light-dark(#fafafa, #000);
+  --surface: light-dark(#fff, #0a0a0a);
+  --hover: light-dark(#f2f2f2, #1a1a1a);
+  --line: light-dark(#eaeaea, #2e2e2e);
+  --line-strong: light-dark(#c9c9c9, #454545);
+  --ink: light-dark(#171717, #ededed);
+  --muted: light-dark(#666, #a1a1a1);
+  --ring: light-dark(#0068d6, #52a8ff);
+  --good: light-dark(#107d32, #62c073);
+  --warn: light-dark(#9a5200, #ff990a);
+  --bad: light-dark(#cb2a2f, #ff6166);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-ring: var(--ring);
+  --color-good: var(--good);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  body {
+    background: var(--page);
+    color: var(--ink);
   }
-}
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  a,
+  button,
+  summary {
+    touch-action: manipulation;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
 }

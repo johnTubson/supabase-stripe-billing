@@ -73,6 +73,6 @@ export const openInvoiceSchema = z
 
 export const createdCustomerSchema = z.object({ id: z.string() });
 
-export const hostedPageSchema = z.object({ url: z.url({ protocol: /^https$/ }) });
+export const hostedPageSchema = z.object({ url: z.url({ protocol: /^https?$/ }) });
 
 export const pageSchema = z.object({ data: z.array(z.unknown()), has_more: z.boolean() });

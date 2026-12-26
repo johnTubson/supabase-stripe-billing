@@ -29,7 +29,7 @@ export interface FakeInvoice {
 }
 
 export interface FakeRequest {
-  readonly resource: 'subscriptions' | 'invoices' | 'customers' | 'checkout' | 'portal';
+  readonly resource: 'subscriptions' | 'invoices' | 'customers' | 'checkout' | 'portal' | 'cancel';
   readonly page: number;
   readonly params: URLSearchParams;
 }
@@ -47,6 +47,8 @@ function whenAborted(signal: AbortSignal | null | undefined): Promise<never> {
   });
 }
 
+const SUBSCRIPTION_PATH = /^\/v1\/subscriptions\/([^/]+)$/;
+
 const RESOURCES: ReadonlyMap<string, FakeRequest['resource']> = new Map([
   ['GET /v1/subscriptions', 'subscriptions'],
   ['GET /v1/invoices', 'invoices'],
@@ -61,6 +63,13 @@ export class FakeStripe {
   pageSize = 100;
   intercept: Interceptor = (_request, answer) => answer();
 
+  /** Where checkout and portal pages live. */
+  pagesUrl = 'https://stripe.test';
+  /** Called after the API itself changes a subscription. Stripe sends a webhook then. */
+  onChange: (subscription: FakeSubscription, type: string) => void = () => undefined;
+
+  readonly checkouts = new Map<string, URLSearchParams>();
+  readonly portals = new Map<string, URLSearchParams>();
   private readonly subscriptions = new Map<string, FakeSubscription>();
   private readonly invoices = new Map<string, FakeInvoice>();
   private readonly customersByKey = new Map<string, string>();
@@ -84,13 +93,18 @@ export class FakeStripe {
 
   readonly fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : input);
-    const resource = RESOURCES.get(`${init?.method ?? 'GET'} ${url.pathname}`);
+    const target = SUBSCRIPTION_PATH.exec(url.pathname)?.[1];
+    const resource =
+      target !== undefined && init?.method === 'DELETE'
+        ? 'cancel'
+        : RESOURCES.get(`${init?.method ?? 'GET'} ${url.pathname}`);
     if (resource === undefined) return stripeError(404, 'invalid_request_error');
 
     const isPost = init?.method === 'POST';
     const params = isPost
       ? new URLSearchParams(typeof init.body === 'string' ? init.body : '')
       : url.searchParams;
+    if (target !== undefined) params.set('id', target);
     const previous = this.requests.filter((request) => request.resource === resource);
     const page = params.has('starting_after') ? (previous.at(-1)?.page ?? 0) + 1 : 1;
     const request: FakeRequest = { resource, page, params };
@@ -129,12 +143,40 @@ export class FakeStripe {
         return Response.json({ id, object: 'customer' });
       }
       case 'checkout':
-        return Response.json({ id: 'cs_test_1', url: 'https://checkout.stripe.test/cs_test_1' });
+        return this.openPage(this.checkouts, 'checkout', params);
       case 'portal':
-        return Response.json({ id: 'bps_1', url: 'https://billing.stripe.test/bps_1' });
+        return this.openPage(this.portals, 'portal', params);
+      case 'cancel': {
+        const subscription = this.subscriptions.get(params.get('id') ?? '');
+        if (subscription === undefined || subscription.status === 'canceled') {
+          return stripeError(404, 'invalid_request_error');
+        }
+        const canceled = { ...subscription, status: 'canceled' } as const;
+        this.putSubscription(canceled);
+        this.onChange(canceled, 'customer.subscription.deleted');
+        return Response.json(subscriptionBody(canceled));
+      }
       default:
         return resource satisfies never;
     }
+  }
+
+  private openPage(
+    pages: Map<string, URLSearchParams>,
+    kind: 'checkout' | 'portal',
+    params: URLSearchParams,
+  ): Response {
+    const id = `${kind}_${randomUUID()}`;
+    pages.set(id, params);
+    return Response.json({ id, url: `${this.pagesUrl}/${kind}/${id}` });
+  }
+
+  liveSubscriptions(customer: string): FakeSubscription[] {
+    return this.findSubscriptions(new URLSearchParams({ customer }));
+  }
+
+  removeOpenInvoice(id: string): void {
+    this.invoices.delete(id);
   }
 
   /** Like Stripe, leaves out canceled ones and, across the account, those on a test clock. */

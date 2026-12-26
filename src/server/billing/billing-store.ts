@@ -1,4 +1,5 @@
 import type { ServiceClient } from '@/server/db/service-client';
+import { INSUFFICIENT_PRIVILEGE } from '@/server/orgs/postgres-codes';
 
 import { SyncStoreError } from './sync-store';
 
@@ -13,8 +14,6 @@ export interface BillingStore {
   /** Returns the customer that is stored, which may be one that an earlier request saved. */
   saveCustomer(orgId: string, customerId: string): Promise<string>;
 }
-
-const INSUFFICIENT_PRIVILEGE = '42501';
 
 export function createBillingStore(client: ServiceClient): BillingStore {
   return {

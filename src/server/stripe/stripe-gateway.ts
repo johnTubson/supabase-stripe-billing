@@ -24,6 +24,7 @@ const PAGE_SIZE = 100;
 interface StripeGatewayOptions {
   readonly secretKey: string;
   readonly webhookSecret: string;
+  readonly apiUrl?: string;
   readonly requestTimeoutMs?: number;
   /** For one whole customer. The last request may overrun it by one request timeout. */
   readonly fetchBudgetMs?: number;
@@ -35,6 +36,10 @@ interface StripeGatewayOptions {
 interface PageRequest {
   readonly limit: number;
   readonly starting_after?: string;
+}
+
+function toHostConfig({ hostname, port, protocol }: URL): Stripe.StripeConfig {
+  return { host: hostname, port, protocol: protocol === 'http:' ? 'http' : 'https' };
 }
 
 type UndatedSubscription = Omit<SubscriptionSnapshot, 'pastDueSince'>;
@@ -72,12 +77,14 @@ function toGatewayError(error: unknown): StripeGatewayError {
 export function createStripeGateway({
   secretKey,
   webhookSecret,
+  apiUrl,
   requestTimeoutMs = 10_000,
   fetchBudgetMs = 30_000,
   listBudgetMs = 40_000,
   fetch: send = fetch,
 }: StripeGatewayOptions): StripeGateway {
   const stripe = new Stripe(secretKey, {
+    ...(apiUrl !== undefined && toHostConfig(new URL(apiUrl))),
     // The queue retries with backoff. Retrying here too would eat into the lease.
     maxNetworkRetries: 0,
     timeout: requestTimeoutMs,
@@ -207,6 +214,14 @@ export function createStripeGateway({
           cancel_url: request.cancelUrl,
         });
         return hostedPageSchema.parse(session).url;
+      } catch (error) {
+        throw toGatewayError(error);
+      }
+    },
+
+    async cancelSubscription(subscriptionId): Promise<void> {
+      try {
+        await stripe.subscriptions.cancel(subscriptionId);
       } catch (error) {
         throw toGatewayError(error);
       }

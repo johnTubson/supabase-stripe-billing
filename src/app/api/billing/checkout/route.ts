@@ -3,7 +3,7 @@ import { getBillingServices } from '@/server/billing/billing-services';
 
 export const maxDuration = 60;
 
-export function POST(request: Request): Promise<Response> {
-  const services = getBillingServices();
+export async function POST(request: Request): Promise<Response> {
+  const services = await getBillingServices();
   return handleHostedPageRequest(request, (actor) => services.checkout.start(actor), services);
 }

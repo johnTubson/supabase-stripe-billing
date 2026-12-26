@@ -5,6 +5,6 @@ import { getBillingServices } from '@/server/billing/billing-services';
 
 export const maxDuration = 60;
 
-export function GET(request: Request): Promise<Response> {
-  return handleCheckoutReturn(request, { ...getBillingServices(), defer: after });
+export async function GET(request: Request): Promise<Response> {
+  return handleCheckoutReturn(request, { ...(await getBillingServices()), defer: after });
 }

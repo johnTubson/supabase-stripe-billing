@@ -38,6 +38,12 @@ const serverEnvSchema = z
       .default('false')
       .transform((value) => value === 'true'),
     APP_URL: webUrl,
+    // Points the SDK at the stand-in from `pnpm demo`. Never at another host: requests carry the key.
+    STRIPE_API_URL: webUrl
+      .refine((value) => LOCAL_HOSTS.has(URL.parse(value)?.hostname ?? ''), {
+        error: 'may only point at localhost',
+      })
+      .optional(),
   })
   .refine((env) => env.SYNC_SECRET !== env.CRON_SECRET, {
     path: ['CRON_SECRET'],

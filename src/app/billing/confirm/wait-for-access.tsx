@@ -22,8 +22,8 @@ export function WaitForAccess(): React.ReactElement {
 
   return (
     <div role="status" className="flex flex-col gap-4">
-      <h1 className="text-3xl font-semibold">Confirming your payment…</h1>
-      <p className="text-zinc-600 dark:text-zinc-400">
+      <h1 className="text-3xl font-semibold tracking-tighter">Confirming Your Payment…</h1>
+      <p className="text-muted">
         {checks < MAX_CHECKS
           ? 'This usually takes a few seconds.'
           : 'This is taking longer than usual. You can close this page. If you paid, your team gets Pro as soon as Stripe confirms it.'}

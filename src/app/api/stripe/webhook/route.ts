@@ -5,6 +5,6 @@ import { handleStripeWebhook } from '@/server/billing/stripe-webhook';
 
 export const maxDuration = 60;
 
-export function POST(request: Request): Promise<Response> {
-  return handleStripeWebhook(request, { ...getBillingServices(), defer: after });
+export async function POST(request: Request): Promise<Response> {
+  return handleStripeWebhook(request, { ...(await getBillingServices()), defer: after });
 }

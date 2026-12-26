@@ -1,0 +1,2 @@
+export const INSUFFICIENT_PRIVILEGE = '42501';
+export const CHECK_VIOLATION = '23514';

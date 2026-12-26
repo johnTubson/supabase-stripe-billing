@@ -44,6 +44,8 @@ export interface StripeGateway {
   createCustomer(orgId: string): Promise<string>;
   createCheckoutUrl(request: CheckoutRequest): Promise<string>;
   createPortalUrl(customerId: string, returnUrl: string): Promise<string>;
+  /** Ends the subscription now, not at the end of the period. */
+  cancelSubscription(subscriptionId: string): Promise<void>;
 }
 
 export class InvalidWebhookError extends Error {

@@ -39,5 +39,11 @@ export default defineConfig([
       ],
     },
   },
-  globalIgnores(['.next/**', 'coverage/**', 'next-env.d.ts', 'src/server/db/database.types.ts']),
+  globalIgnores([
+    '.next/**',
+    'coverage/**',
+    'test-results/**',
+    'next-env.d.ts',
+    'src/server/db/database.types.ts',
+  ]),
 ]);

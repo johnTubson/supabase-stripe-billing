@@ -41,6 +41,8 @@ interface CheckoutDeps {
 }
 
 export function createCheckout({ stripe, billing, sync, appUrl }: CheckoutDeps): Checkout {
+  const billingPageFor = (orgId: string): string => new URL(`/app/${orgId}/billing`, appUrl).href;
+
   async function accountFor({ orgId, userId }: BillingActor): Promise<BillingAccount> {
     const account = await billing.getAccount(orgId, userId);
     if (account === null) throw new BillingRefusal('forbidden');
@@ -79,13 +81,13 @@ export function createCheckout({ stripe, billing, sync, appUrl }: CheckoutDeps):
         customerId,
         priceId: proPriceId,
         successUrl: successUrl.href,
-        cancelUrl: new URL('/', appUrl).href,
+        cancelUrl: billingPageFor(orgId),
       });
     },
 
     async openPortal(actor) {
       const customerId = await existingCustomerFor(actor);
-      return stripe.createPortalUrl(customerId, new URL('/', appUrl).href);
+      return stripe.createPortalUrl(customerId, billingPageFor(actor.orgId));
     },
 
     async returned(actor) {
