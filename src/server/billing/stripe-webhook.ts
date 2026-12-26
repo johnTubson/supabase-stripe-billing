@@ -5,7 +5,8 @@ import {
   type StripeGateway,
 } from '@/server/stripe/gateway';
 
-import { SyncStoreError, type SyncStore } from './sync-store';
+import { describeError } from './describe-error';
+import type { SyncStore } from './sync-store';
 import type { SyncWorker } from './sync-worker';
 
 interface StripeWebhookDeps {
@@ -50,8 +51,7 @@ export async function handleStripeWebhook(
     log('info', 'webhook_received', { ...context, outcome, duration_ms: duration });
     return Response.json({ received: true });
   } catch (error) {
-    const code = error instanceof SyncStoreError ? error.code : 'unexpected_error';
-    log('error', 'webhook_not_saved', { ...context, code });
+    log('error', 'webhook_not_saved', { ...context, ...describeError(error) });
     // Anything but a 2xx makes Stripe send the event again.
     return Response.json({ error: 'not_saved' }, { status: 500 });
   }

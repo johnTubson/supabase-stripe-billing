@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { InvalidWebhookError, StripeFetchError } from '@/server/stripe/gateway';
+import { InvalidWebhookError, StripeGatewayError } from '@/server/stripe/gateway';
 import { createStripeGateway } from '@/server/stripe/stripe-gateway';
 
 import { FakeStripe, sign, stripeError, WEBHOOK_SECRET } from '../support/fake-stripe';
@@ -22,13 +22,13 @@ function setUp(options: { requestTimeoutMs?: number; fetchBudgetMs?: number } = 
   return { fake, gateway };
 }
 
-async function failureOf(work: Promise<unknown>): Promise<StripeFetchError> {
+async function failureOf(work: Promise<unknown>): Promise<StripeGatewayError> {
   const error: unknown = await work.then(
     () => undefined,
     (reason: unknown) => reason,
   );
-  if (error instanceof StripeFetchError) return error;
-  throw new Error('expected a StripeFetchError', { cause: error });
+  if (error instanceof StripeGatewayError) return error;
+  throw new Error('expected a StripeGatewayError', { cause: error });
 }
 
 describe('fetchSubscriptions', () => {

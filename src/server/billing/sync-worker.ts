@@ -1,7 +1,9 @@
 import type { LogFields, Logger } from '@/server/logging/logger';
-import { StripeFetchError, type StripeGateway } from '@/server/stripe/gateway';
+import type { StripeGateway } from '@/server/stripe/gateway';
 
-import { SyncStoreError, type ClaimRequest, type SyncJob, type SyncStore } from './sync-store';
+import { describeError } from './describe-error';
+import { isLive } from './live-subscription';
+import type { ClaimRequest, SyncJob, SyncStore } from './sync-store';
 
 const SWEEP_BATCH_SIZE = 10;
 
@@ -12,8 +14,8 @@ const SWEEP_BATCH_SIZE = 10;
 const CLAIM_WINDOW_MS = 5_000;
 
 export interface SyncWorker {
-  /** `eventId` ties the log lines to the webhook that asked for the sync. */
-  syncCustomer(customerId: string, eventId: string): Promise<void>;
+  /** `eventId` ties the log lines to the webhook that asked for the sync, if one did. */
+  syncCustomer(customerId: string, eventId: string | null): Promise<void>;
   /** Picks up retries, expired leases and anything whose first run never started. */
   sweep(): Promise<void>;
 }
@@ -22,12 +24,6 @@ interface SyncWorkerDeps {
   readonly store: SyncStore;
   readonly stripe: Pick<StripeGateway, 'fetchSubscriptions'>;
   readonly log: Logger;
-}
-
-function describeError(error: unknown): { code: string; detail: string | null } {
-  if (error instanceof StripeFetchError) return { code: error.code, detail: error.detail };
-  if (error instanceof SyncStoreError) return { code: `database_${error.code}`, detail: null };
-  return { code: 'unexpected_error', detail: error instanceof Error ? error.name : null };
 }
 
 export function createSyncWorker({ store, stripe, log }: SyncWorkerDeps): SyncWorker {
@@ -55,6 +51,8 @@ export function createSyncWorker({ store, stripe, log }: SyncWorkerDeps): SyncWo
     try {
       const subscriptions = await stripe.fetchSubscriptions(job.customerId);
       const outcome = await store.applySnapshot(job, subscriptions);
+      const live = subscriptions.filter(isLive).length;
+      if (live > 1) log('error', 'multiple_live_subscriptions', { ...context(), live });
       log(outcome === 'lease_lost' ? 'warn' : 'info', 'sync_finished', { ...context(), outcome });
     } catch (error) {
       await recordFailure(job, error, context());

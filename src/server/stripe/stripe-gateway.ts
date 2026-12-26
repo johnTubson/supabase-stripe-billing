@@ -3,12 +3,21 @@ import { z } from 'zod';
 
 import {
   InvalidWebhookError,
-  StripeFetchError,
+  StripeGatewayError,
+  type ListedSubscription,
   type StripeEventSignal,
   type StripeGateway,
   type SubscriptionSnapshot,
 } from './gateway';
-import { eventSchema, openInvoiceSchema, pageSchema, subscriptionSchema } from './stripe-schemas';
+import {
+  createdCustomerSchema,
+  eventSchema,
+  hostedPageSchema,
+  openInvoiceSchema,
+  pageSchema,
+  subscriptionOwnerSchema,
+  subscriptionSchema,
+} from './stripe-schemas';
 
 const PAGE_SIZE = 100;
 
@@ -18,6 +27,8 @@ interface StripeGatewayOptions {
   readonly requestTimeoutMs?: number;
   /** For one whole customer. The last request may overrun it by one request timeout. */
   readonly fetchBudgetMs?: number;
+  /** For the whole account. Paging longer than this needs a longer route limit too. */
+  readonly listBudgetMs?: number;
   readonly fetch?: typeof fetch;
 }
 
@@ -26,22 +37,34 @@ interface PageRequest {
   readonly starting_after?: string;
 }
 
-function toFetchError(error: unknown): StripeFetchError {
-  if (error instanceof StripeFetchError) return error;
+type UndatedSubscription = Omit<SubscriptionSnapshot, 'pastDueSince'>;
+
+/** Null when a past_due subscription has no open invoice to date it from. */
+function withPastDueDate(
+  subscription: UndatedSubscription,
+  owedSince: ReadonlyMap<string, Date>,
+): SubscriptionSnapshot | null {
+  if (subscription.status !== 'past_due') return { ...subscription, pastDueSince: null };
+  const pastDueSince = owedSince.get(subscription.id);
+  return pastDueSince === undefined ? null : { ...subscription, pastDueSince };
+}
+
+function toGatewayError(error: unknown): StripeGatewayError {
+  if (error instanceof StripeGatewayError) return error;
   if (error instanceof z.ZodError) {
     const fields = error.issues.map((issue) => `${issue.path.join('.')}:${issue.code}`);
-    return new StripeFetchError('stripe_unexpected_response', fields.join(' '));
+    return new StripeGatewayError('stripe_unexpected_response', fields.join(' '));
   }
   if (error instanceof Stripe.errors.StripeConnectionError) {
-    return new StripeFetchError('stripe_unreachable');
+    return new StripeGatewayError('stripe_unreachable');
   }
   if (error instanceof Stripe.errors.StripeError) {
     const detail = error.requestId ?? null;
-    if (error.statusCode === 429) return new StripeFetchError('stripe_rate_limited', detail);
+    if (error.statusCode === 429) return new StripeGatewayError('stripe_rate_limited', detail);
     if (error.statusCode !== undefined && error.statusCode >= 400 && error.statusCode < 500) {
-      return new StripeFetchError('stripe_request_rejected', detail);
+      return new StripeGatewayError('stripe_request_rejected', detail);
     }
-    return new StripeFetchError('stripe_unavailable', detail);
+    return new StripeGatewayError('stripe_unavailable', detail);
   }
   throw error;
 }
@@ -51,6 +74,7 @@ export function createStripeGateway({
   webhookSecret,
   requestTimeoutMs = 10_000,
   fetchBudgetMs = 30_000,
+  listBudgetMs = 40_000,
   fetch: send = fetch,
 }: StripeGatewayOptions): StripeGateway {
   const stripe = new Stripe(secretKey, {
@@ -72,7 +96,7 @@ export function createStripeGateway({
     const items = z.array(item);
     const all: T[] = [];
     for (;;) {
-      if (Date.now() >= deadline) throw new StripeFetchError('stripe_deadline_exceeded');
+      if (Date.now() >= deadline) throw new StripeGatewayError('stripe_deadline_exceeded');
       const last = all.at(-1);
       const page = pageSchema.parse(
         await fetchPage({ limit: PAGE_SIZE, ...(last && { starting_after: last.id }) }),
@@ -80,17 +104,17 @@ export function createStripeGateway({
       all.push(...items.parse(page.data));
       if (!page.has_more) return all;
       if (page.data.length === 0) {
-        throw new StripeFetchError('stripe_unexpected_response', 'empty page with has_more');
+        throw new StripeGatewayError('stripe_unexpected_response', 'empty page with has_more');
       }
     }
   }
 
   async function fetchOwedSince(
-    customer: string,
     deadline: number,
+    filter: { readonly customer?: string } = {},
   ): Promise<ReadonlyMap<string, Date>> {
     const invoices = await fetchAll(openInvoiceSchema, deadline, (page) =>
-      stripe.invoices.list({ customer, status: 'open', ...page }),
+      stripe.invoices.list({ ...filter, status: 'open', ...page }),
     );
     const oldest = new Map<string, Date>();
     for (const { subscriptionId, owedSince } of invoices) {
@@ -122,19 +146,81 @@ export function createStripeGateway({
           stripe.subscriptions.list({ customer, status: 'all', ...page }),
         );
         const owedSince = subscriptions.some(({ status }) => status === 'past_due')
-          ? await fetchOwedSince(customer, deadline)
+          ? await fetchOwedSince(deadline, { customer })
           : new Map<string, Date>();
 
         return subscriptions.map((subscription) => {
-          if (subscription.status !== 'past_due') return { ...subscription, pastDueSince: null };
-          const pastDueSince = owedSince.get(subscription.id);
-          if (pastDueSince === undefined) {
-            throw new StripeFetchError('past_due_without_open_invoice', subscription.id);
-          }
-          return { ...subscription, pastDueSince };
+          const dated = withPastDueDate(subscription, owedSince);
+          if (dated !== null) return dated;
+          throw new StripeGatewayError('past_due_without_open_invoice', subscription.id);
         });
       } catch (error) {
-        throw toFetchError(error);
+        throw toGatewayError(error);
+      }
+    },
+
+    async listAllSubscriptions(): Promise<readonly ListedSubscription[]> {
+      const deadline = Date.now() + listBudgetMs;
+      try {
+        const listed = await fetchAll(subscriptionOwnerSchema, deadline, (page) =>
+          stripe.subscriptions.list({ status: 'all', ...page }),
+        );
+        const rows = listed.map(({ id, customerId, raw }) => {
+          const parsed = subscriptionSchema.safeParse(raw);
+          return { id, customerId, subscription: parsed.success ? parsed.data : null };
+        });
+        const owedSince = rows.some(({ subscription }) => subscription?.status === 'past_due')
+          ? await fetchOwedSince(deadline)
+          : new Map<string, Date>();
+
+        return rows.map(({ subscription, ...row }) => ({
+          ...row,
+          subscription: subscription && withPastDueDate(subscription, owedSince),
+        }));
+      } catch (error) {
+        throw toGatewayError(error);
+      }
+    },
+
+    async createCustomer(orgId): Promise<string> {
+      try {
+        const customer = await stripe.customers.create(
+          // Stripe refuses a reused key if anything here changed, so only the id goes in.
+          { metadata: { org_id: orgId } },
+          // Stripe answers 409 while the first of two identical requests is still running.
+          { idempotencyKey: `customer-${orgId}`, maxNetworkRetries: 2 },
+        );
+        return createdCustomerSchema.parse(customer).id;
+      } catch (error) {
+        throw toGatewayError(error);
+      }
+    },
+
+    async createCheckoutUrl(request): Promise<string> {
+      try {
+        const session = await stripe.checkout.sessions.create({
+          mode: 'subscription',
+          customer: request.customerId,
+          client_reference_id: request.orgId,
+          line_items: [{ price: request.priceId, quantity: 1 }],
+          success_url: request.successUrl,
+          cancel_url: request.cancelUrl,
+        });
+        return hostedPageSchema.parse(session).url;
+      } catch (error) {
+        throw toGatewayError(error);
+      }
+    },
+
+    async createPortalUrl(customer, returnUrl): Promise<string> {
+      try {
+        const session = await stripe.billingPortal.sessions.create({
+          customer,
+          return_url: returnUrl,
+        });
+        return hostedPageSchema.parse(session).url;
+      } catch (error) {
+        throw toGatewayError(error);
       }
     },
   };

@@ -15,6 +15,9 @@ export interface FakeSubscription {
   readonly cancel_at_period_end?: boolean;
   readonly cancel_at?: number | null;
   readonly current_period_end?: number;
+  readonly test_clock?: boolean;
+  /** Two items make a subscription this app cannot read. */
+  readonly items?: number;
 }
 
 export interface FakeInvoice {
@@ -26,8 +29,9 @@ export interface FakeInvoice {
 }
 
 export interface FakeRequest {
-  readonly resource: 'subscriptions' | 'invoices';
+  readonly resource: 'subscriptions' | 'invoices' | 'customers' | 'checkout' | 'portal';
   readonly page: number;
+  readonly params: URLSearchParams;
 }
 
 /** Wraps every answer. Call `answer` early or late to decide which moment in Stripe it shows. */
@@ -37,6 +41,20 @@ export function stripeError(status: number, type = 'api_error'): Response {
   return Response.json({ error: { type, message: 'Simulated failure' } }, { status });
 }
 
+function whenAborted(signal: AbortSignal | null | undefined): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+  });
+}
+
+const RESOURCES: ReadonlyMap<string, FakeRequest['resource']> = new Map([
+  ['GET /v1/subscriptions', 'subscriptions'],
+  ['GET /v1/invoices', 'invoices'],
+  ['POST /v1/customers', 'customers'],
+  ['POST /v1/checkout/sessions', 'checkout'],
+  ['POST /v1/billing_portal/sessions', 'portal'],
+]);
+
 /** Stripe's HTTP API in memory. The real SDK talks to it, so paging and timeouts are real. */
 export class FakeStripe {
   readonly requests: FakeRequest[] = [];
@@ -45,9 +63,19 @@ export class FakeStripe {
 
   private readonly subscriptions = new Map<string, FakeSubscription>();
   private readonly invoices = new Map<string, FakeInvoice>();
+  private readonly customersByKey = new Map<string, string>();
+  private readonly runningKeys = new Set<string>();
 
   putSubscription(subscription: FakeSubscription): void {
     this.subscriptions.set(subscription.id, subscription);
+  }
+
+  deleteSubscription(id: string): void {
+    this.subscriptions.delete(id);
+  }
+
+  get createdCustomers(): readonly string[] {
+    return [...this.customersByKey.values()];
   }
 
   putOpenInvoice(invoice: FakeInvoice): void {
@@ -56,47 +84,77 @@ export class FakeStripe {
 
   readonly fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : input);
-    const customer = url.searchParams.get('customer');
-    const after = url.searchParams.get('starting_after');
-    const status = url.searchParams.get('status');
-    const limit = Math.min(Number(url.searchParams.get('limit')), this.pageSize);
+    const resource = RESOURCES.get(`${init?.method ?? 'GET'} ${url.pathname}`);
+    if (resource === undefined) return stripeError(404, 'invalid_request_error');
 
-    const answer = (resource: FakeRequest['resource']): Response => {
-      const rows =
-        resource === 'subscriptions'
-          ? [...this.subscriptions.values()]
-              // Like Stripe, leaves canceled subscriptions out unless asked for them.
-              .filter((row) => status === 'all' || row.status !== 'canceled')
-              .filter((row) => row.customer === customer)
-              .map(subscriptionBody)
-          : [...this.invoices.values()]
-              .filter((row) => status === 'open' && row.customer === customer)
-              .map(invoiceBody);
-      const start = after === null ? 0 : rows.findIndex((row) => row.id === after) + 1;
-      return Response.json({
-        object: 'list',
-        data: rows.slice(start, start + limit),
-        has_more: start + limit < rows.length,
-      });
-    };
-
-    const resource = url.pathname === '/v1/invoices' ? 'invoices' : 'subscriptions';
-    if (url.pathname !== `/v1/${resource}`) return stripeError(404, 'invalid_request_error');
+    const isPost = init?.method === 'POST';
+    const params = isPost
+      ? new URLSearchParams(typeof init.body === 'string' ? init.body : '')
+      : url.searchParams;
     const previous = this.requests.filter((request) => request.resource === resource);
-    const request = {
-      resource,
-      page: after === null ? 1 : (previous.at(-1)?.page ?? 0) + 1,
-    } as const;
+    const page = params.has('starting_after') ? (previous.at(-1)?.page ?? 0) + 1 : 1;
+    const request: FakeRequest = { resource, page, params };
     this.requests.push(request);
 
-    const { signal } = init ?? {};
-    const aborted = new Promise<never>((_resolve, reject) => {
-      signal?.addEventListener('abort', () => {
-        reject(new DOMException('Aborted', 'AbortError'));
-      });
-    });
-    return Promise.race([this.intercept(request, () => answer(resource)), aborted]);
+    const key = new Headers(init?.headers).get('idempotency-key') ?? '';
+    const answer = (): Response => this.answer(request, key);
+    const respond = (): Promise<Response> =>
+      Promise.race([this.intercept(request, answer), whenAborted(init?.signal)]);
+    if (!isPost) return respond();
+
+    if (this.runningKeys.has(key)) return stripeError(409, 'idempotency_error');
+    this.runningKeys.add(key);
+    try {
+      return await respond();
+    } finally {
+      this.runningKeys.delete(key);
+    }
   };
+
+  private answer({ resource, params }: FakeRequest, idempotencyKey: string): Response {
+    switch (resource) {
+      case 'subscriptions':
+        return this.list(this.findSubscriptions(params).map(subscriptionBody), params);
+      case 'invoices':
+        return this.list(
+          [...this.invoices.values()]
+            .filter(() => params.get('status') === 'open')
+            .filter((row) => !params.has('customer') || row.customer === params.get('customer'))
+            .map(invoiceBody),
+          params,
+        );
+      case 'customers': {
+        const id = this.customersByKey.get(idempotencyKey) ?? `cus_${randomUUID()}`;
+        this.customersByKey.set(idempotencyKey, id);
+        return Response.json({ id, object: 'customer' });
+      }
+      case 'checkout':
+        return Response.json({ id: 'cs_test_1', url: 'https://checkout.stripe.test/cs_test_1' });
+      case 'portal':
+        return Response.json({ id: 'bps_1', url: 'https://billing.stripe.test/bps_1' });
+      default:
+        return resource satisfies never;
+    }
+  }
+
+  /** Like Stripe, leaves out canceled ones and, across the account, those on a test clock. */
+  private findSubscriptions(params: URLSearchParams): FakeSubscription[] {
+    const customer = params.get('customer');
+    return [...this.subscriptions.values()]
+      .filter((row) => params.get('status') === 'all' || row.status !== 'canceled')
+      .filter((row) => (customer === null ? !row.test_clock : row.customer === customer));
+  }
+
+  private list(rows: readonly { readonly id: string }[], params: URLSearchParams): Response {
+    const after = params.get('starting_after');
+    const limit = Math.min(Number(params.get('limit')), this.pageSize);
+    const start = after === null ? 0 : rows.findIndex((row) => row.id === after) + 1;
+    return Response.json({
+      object: 'list',
+      data: rows.slice(start, start + limit),
+      has_more: start + limit < rows.length,
+    });
+  }
 }
 
 function subscriptionBody(row: FakeSubscription): { id: string } & Record<string, unknown> {
@@ -109,13 +167,11 @@ function subscriptionBody(row: FakeSubscription): { id: string } & Record<string
     cancel_at: row.cancel_at ?? null,
     items: {
       object: 'list',
-      data: [
-        {
-          id: `si_${row.id}`,
-          current_period_end: row.current_period_end ?? PERIOD_END,
-          price: { id: row.price ?? 'price_local_pro', object: 'price' },
-        },
-      ],
+      data: Array.from({ length: row.items ?? 1 }, (_item, index) => ({
+        id: `si_${index}_${row.id}`,
+        current_period_end: row.current_period_end ?? PERIOD_END,
+        price: { id: row.price ?? 'price_local_pro', object: 'price' },
+      })),
     },
   };
 }

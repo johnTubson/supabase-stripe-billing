@@ -50,6 +50,11 @@ export const subscriptionSchema = z
     };
   });
 
+/** Just enough to name the customer when the rest of the subscription cannot be read. */
+export const subscriptionOwnerSchema = z
+  .looseObject({ id: z.string(), customer: reference })
+  .transform((raw) => ({ id: raw.id, customerId: raw.customer, raw }));
+
 export const openInvoiceSchema = z
   .object({
     id: z.string(),
@@ -65,5 +70,9 @@ export const openInvoiceSchema = z
     // Only emailed invoices have a due date. Automatic charges are owed once finalized.
     owedSince: due_date ?? status_transitions.finalized_at,
   }));
+
+export const createdCustomerSchema = z.object({ id: z.string() });
+
+export const hostedPageSchema = z.object({ url: z.url({ protocol: /^https$/ }) });
 
 export const pageSchema = z.object({ data: z.array(z.unknown()), has_more: z.boolean() });

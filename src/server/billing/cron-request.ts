@@ -1,10 +1,8 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 
-import type { SyncWorker } from './sync-worker';
-
-interface SyncTriggerDeps {
+interface CronDeps {
   readonly secret: string;
-  readonly worker: Pick<SyncWorker, 'sweep'>;
+  readonly run: () => Promise<void>;
   readonly defer: (work: () => Promise<void>) => void;
 }
 
@@ -14,14 +12,11 @@ function matches(given: string, expected: string): boolean {
   return timingSafeEqual(digest(given), digest(expected));
 }
 
-export function handleSyncTrigger(
-  request: Request,
-  { secret, worker, defer }: SyncTriggerDeps,
-): Response {
+export function handleCronRequest(request: Request, { secret, run, defer }: CronDeps): Response {
   if (!matches(request.headers.get('authorization') ?? '', `Bearer ${secret}`)) {
     return Response.json({ error: 'unauthorized' }, { status: 401 });
   }
   // pg_net hangs up after a few seconds, so it gets an answer before the work starts.
-  defer(() => worker.sweep());
+  defer(run);
   return Response.json({ started: true }, { status: 202 });
 }

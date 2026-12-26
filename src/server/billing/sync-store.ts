@@ -1,7 +1,11 @@
 import { z } from 'zod';
 
 import type { ServiceClient } from '@/server/db/service-client';
-import type { StripeEventSignal, SubscriptionSnapshot } from '@/server/stripe/gateway';
+import type {
+  ListedSubscription,
+  StripeEventSignal,
+  SubscriptionSnapshot,
+} from '@/server/stripe/gateway';
 
 const ingestOutcome = z.enum(['queued', 'duplicate', 'ignored']);
 const applyOutcome = z.enum(['changed', 'unchanged', 'lease_lost']);
@@ -15,6 +19,8 @@ export interface SyncJob {
   readonly customerId: string;
   readonly leaseToken: string;
 }
+
+export type SyncReason = 'webhook' | 'checkout_return' | 'reconcile';
 
 export interface ClaimRequest {
   readonly limit: number;
@@ -30,6 +36,9 @@ export interface SyncStore {
     subscriptions: readonly SubscriptionSnapshot[],
   ): Promise<ApplyOutcome>;
   failJob(job: SyncJob, errorCode: string): Promise<FailOutcome>;
+  requestSync(customerId: string, reason: SyncReason): Promise<void>;
+  /** Queues every customer whose saved subscriptions differ, and returns how many. */
+  queueDifferences(listed: readonly ListedSubscription[], delaySeconds: number): Promise<number>;
 }
 
 export class SyncStoreError extends Error {
@@ -44,6 +53,21 @@ export class SyncStoreError extends Error {
 function unwrap<T>(result: { data: T; error: null } | { data: null; error: { code: string } }): T {
   if (result.error) throw new SyncStoreError(result.error.code || 'unreachable');
   return result.data;
+}
+
+interface SubscriptionRow {
+  [column: string]: string | boolean | null;
+}
+
+function toRow(subscription: SubscriptionSnapshot): SubscriptionRow {
+  return {
+    id: subscription.id,
+    status: subscription.status,
+    price_id: subscription.priceId,
+    cancel_at_period_end: subscription.cancelAtPeriodEnd,
+    current_period_end: subscription.currentPeriodEnd.toISOString(),
+    past_due_since: subscription.pastDueSince?.toISOString() ?? null,
+  };
 }
 
 /** Must outlast the Stripe fetch budget plus one request and one write. */
@@ -76,14 +100,7 @@ export function createSyncStore(client: ServiceClient, leaseSeconds = LEASE_SECO
       const result = await client.rpc('apply_customer_snapshot', {
         p_customer: customerId,
         p_lease_token: leaseToken,
-        p_subscriptions: subscriptions.map((subscription) => ({
-          id: subscription.id,
-          status: subscription.status,
-          price_id: subscription.priceId,
-          cancel_at_period_end: subscription.cancelAtPeriodEnd,
-          current_period_end: subscription.currentPeriodEnd.toISOString(),
-          past_due_since: subscription.pastDueSince?.toISOString() ?? null,
-        })),
+        p_subscriptions: subscriptions.map(toRow),
       });
       return applyOutcome.parse(unwrap(result));
     },
@@ -95,6 +112,21 @@ export function createSyncStore(client: ServiceClient, leaseSeconds = LEASE_SECO
         p_error_code: errorCode,
       });
       return failOutcome.parse(unwrap(result));
+    },
+
+    async requestSync(customerId, reason) {
+      unwrap(await client.rpc('request_sync', { p_customer: customerId, p_reason: reason }));
+    },
+
+    async queueDifferences(listed, delaySeconds) {
+      const result = await client.rpc('queue_differences', {
+        p_subscriptions: listed.map(({ id, customerId, subscription }) => ({
+          ...(subscription ? toRow(subscription) : { id }),
+          customer: customerId,
+        })),
+        p_delay_seconds: delaySeconds,
+      });
+      return unwrap(result);
     },
   };
 }
