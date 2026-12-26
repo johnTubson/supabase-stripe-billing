@@ -2,7 +2,18 @@
 
 Team billing on Supabase and Stripe. The goal: a team's access always ends up matching Stripe, even when webhooks are late, repeated, out of order or lost.
 
-**Status: in development.** The billing backend is done, with tests: webhook, sync worker, checkout, customer portal, and the reconciler that finds lost events. It has run against a fake Stripe, not a real test account yet. Sign-in and the app screens aren't built, and nothing is deployed.
+**Status: in development.** The billing backend, the app screens and the failure lab work and are tested. Everything has run against a fake Stripe, not a real test account yet, and nothing is deployed.
+
+## The failure lab
+
+`pnpm demo` opens an app where you can break billing and watch it recover. No signup and no Stripe account: a small stand-in for Stripe runs next to the app. You get two sample teams of your own.
+
+- **Lose a webhook.** The subscription is canceled in Stripe, but the app still says Pro. Run the reconciler and it finds the difference, repairs it and logs both versions.
+- **Send one webhook three times.** One sync runs and two duplicates are ignored.
+- **Stall a worker.** A second worker takes over, and the late write from the first is rejected.
+- **Read another team's projects.** The query runs as you, and row level security returns nothing.
+
+The timeline shows the app's own log lines. The app simulates the faults, not Stripe. They affect only your team and end after 10 minutes. The lab code loads only when `DEMO_MODE` is on.
 
 ## How it stays correct
 
@@ -14,11 +25,11 @@ Team billing on Supabase and Stripe. The goal: a team's access always ends up ma
 - **Access is worked out when it's read.** A failed payment keeps Pro for 7 days, then drops to Free on time without a scheduled job.
 - **The database keeps teams apart.** Row level security covers every table, and signed-in users can only write through a few checked functions.
 
-The rules live in [supabase/migrations](supabase/migrations). The webhook and worker are in [src/server/billing](src/server/billing).
+The rules live in [supabase/migrations](supabase/migrations). The webhook and worker are in [src/server/billing](src/server/billing), and the lab in [src/server/demo](src/server/demo).
 
 ## Stack
 
-Next.js 16, TypeScript, Supabase (Auth and Postgres), Stripe test mode, Zod, Vitest, pgTAP.
+Next.js 16, TypeScript, Supabase (Auth and Postgres), Stripe test mode, Zod, Vitest, pgTAP, Playwright.
 
 ## Run it
 
@@ -28,20 +39,23 @@ You need Node 22, pnpm 10 and Docker. The first start downloads several Docker i
 pnpm install
 pnpm db:start
 pnpm env:local
-pnpm dev
+pnpm demo
 ```
 
-`pnpm env:local` writes `.env.local` with the local Supabase keys and fresh random secrets. The Stripe values are placeholders.
+Then open http://localhost:3000.
+
+`pnpm env:local` writes `.env.local` with the local Supabase keys and fresh random secrets. The Stripe values are placeholders, which is enough for `pnpm demo`. To use your own Stripe test account, fill them in and run `pnpm dev`.
 
 The server checks its config on startup and refuses to run with a live Stripe key.
 
 ## Test it
 
 ```bash
+pnpm exec playwright install chromium
 pnpm check
 ```
 
-This runs formatting, lint, types, unit tests, database tests, integration tests and a production build. It needs the local Supabase stack running, but no Stripe account: the tests point the real Stripe SDK at an in-memory [fake](test/support/fake-stripe.ts) that can stall, fail or change its answer halfway through.
+This runs formatting, lint, types, unit tests, database tests, integration tests, a production build and browser tests. It needs the local Supabase stack running, but no Stripe account: the tests point the real Stripe SDK at an in-memory [fake](test/support/fake-stripe.ts) that can stall, fail or change its answer halfway through.
 
 ```bash
 pnpm test:mutation
