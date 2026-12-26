@@ -52,7 +52,8 @@ select results_eq(
      order by 1 $$,
   $$ values ('authz.my_managed_org_ids'), ('authz.my_org_ids'), ('public.add_member'),
             ('public.change_role'), ('public.create_organization'), ('public.create_project'),
-            ('public.get_org_access'), ('public.remove_member') $$,
+            ('public.get_org_access'), ('public.get_workspace'),
+            ('public.remove_member') $$,
   'signed-in users can call exactly these functions'
 );
 

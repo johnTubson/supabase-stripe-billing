@@ -231,6 +231,7 @@ export type Database = {
           stripe_customer_id: string;
         }[];
       };
+      get_lab: { Args: { p_org: string; p_user: string }; Returns: Json };
       get_org_access: {
         Args: { p_org: string };
         Returns: {
@@ -239,20 +240,39 @@ export type Database = {
           plan: string;
         }[];
       };
+      get_workspace: {
+        Args: { p_org: string };
+        Returns: {
+          cancel_at_period_end: boolean;
+          current_period_end: string;
+          grace_ends_at: string;
+          max_projects: number;
+          name: string;
+          plan: string;
+          project_count: number;
+          role: Database['public']['Enums']['org_role'];
+          subscription_status: Database['public']['Enums']['subscription_status'];
+          teams: Json;
+        }[];
+      };
       ingest_stripe_event: {
         Args: { p_customer?: string; p_id: string; p_type: string };
         Returns: string;
       };
+      is_webhook_dropped: { Args: { p_customer: string }; Returns: boolean };
       queue_differences: {
         Args: { p_delay_seconds: number; p_subscriptions: Json };
         Returns: number;
       };
+      record_lab_events: { Args: { p_events: Json }; Returns: undefined };
       remove_member: { Args: { p_org: string; p_user: string }; Returns: undefined };
       request_sync: {
         Args: { p_customer: string; p_delay_seconds?: number; p_reason: string };
         Returns: undefined;
       };
       save_billing_customer: { Args: { p_customer: string; p_org: string }; Returns: string };
+      set_webhook_drop: { Args: { p_dropping: boolean; p_org: string }; Returns: undefined };
+      start_demo: { Args: { p_user: string }; Returns: string };
     };
     Enums: {
       org_role: 'owner' | 'admin' | 'member';
