@@ -59,6 +59,8 @@ pnpm dev
 pnpm stripe:listen # in a second terminal
 ```
 
+If you ran `pnpm demo` before, open the app in a private window. Your old demo team has a customer that only the stand-in knows, so real Stripe refuses its checkout.
+
 The server checks its config on startup and refuses to run with a live Stripe key.
 
 ## Test it
