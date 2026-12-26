@@ -31,6 +31,18 @@ async function savedCustomer(): Promise<string | undefined> {
   return data?.stripe_customer_id;
 }
 
+/** A local database may also list a real test price. */
+async function proPrice(): Promise<string | undefined> {
+  const { data } = await service
+    .from('plans')
+    .select('stripe_price_id')
+    .eq('plan', 'pro')
+    .order('stripe_price_id')
+    .limit(1)
+    .throwOnError();
+  return data[0]?.stripe_price_id;
+}
+
 async function plan(): Promise<string | undefined> {
   const { data } = await owner.client.rpc('get_org_access', { p_org: orgId }).throwOnError();
   return data[0]?.plan;
@@ -65,7 +77,7 @@ describe('starting checkout', () => {
       mode: 'subscription',
       customer: savedWhenCheckoutOpened,
       client_reference_id: orgId,
-      'line_items[0][price]': 'price_local_pro',
+      'line_items[0][price]': await proPrice(),
       'line_items[0][quantity]': '1',
       success_url: `${APP_URL}/api/billing/return?org=${orgId}`,
       cancel_url: `${APP_URL}/app/${orgId}/billing`,

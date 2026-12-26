@@ -66,8 +66,12 @@ const PORTAL_ACTIONS: Readonly<
 > = {
   cancel: {
     label: 'Cancel at Period End',
+    // The real portal sets the date and leaves cancel_at_period_end false.
     run: (subscription) =>
-      change({ ...subscription, cancel_at_period_end: true }, 'customer.subscription.updated'),
+      change(
+        { ...subscription, cancel_at: subscription.current_period_end ?? null },
+        'customer.subscription.updated',
+      ),
   },
   fail: {
     label: 'Fail the Next Payment',

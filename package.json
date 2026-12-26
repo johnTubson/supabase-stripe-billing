@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "next dev",
     "demo": "node scripts/demo.mjs",
+    "stripe:listen": "stripe listen --events customer.subscription.created,customer.subscription.updated,customer.subscription.deleted,customer.subscription.paused,customer.subscription.resumed,invoice.finalized,invoice.paid,invoice.payment_failed --forward-to localhost:3000/api/stripe/webhook",
     "build": "next build",
     "start": "next start",
     "lint": "eslint . --max-warnings 0",

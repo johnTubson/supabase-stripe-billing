@@ -2,7 +2,7 @@
 
 Team billing on Supabase and Stripe. The goal: a team's access always ends up matching Stripe, even when webhooks are late, repeated, out of order or lost.
 
-**Status: in development.** The billing backend, the app screens and the failure lab work and are tested. Everything has run against a fake Stripe, not a real test account yet, and nothing is deployed.
+**Status: in development.** The billing backend, the app screens and the failure lab work and are tested. The whole journey has also run against a real Stripe sandbox. Nothing is deployed.
 
 ## The failure lab
 
@@ -44,7 +44,20 @@ pnpm demo
 
 Then open http://localhost:3000.
 
-`pnpm env:local` writes `.env.local` with the local Supabase keys and fresh random secrets. The Stripe values are placeholders, which is enough for `pnpm demo`. To use your own Stripe test account, fill them in and run `pnpm dev`.
+`pnpm env:local` writes `.env.local` with the local Supabase keys and fresh random secrets. The Stripe values are placeholders, which is enough for `pnpm demo`.
+
+### With a real Stripe sandbox
+
+1. Create a monthly price for a product called Pro, and save the customer portal settings once.
+2. Create a restricted key: write access to Customers, Checkout Sessions, Customer portal and Subscriptions, read access to Invoices, nothing else.
+3. Put the key and the secret from `stripe listen --print-secret` in `.env.local`, and set `DEMO_MODE=true` for the lab.
+4. Tell the local database which price means Pro. Repeat this after `pnpm db:reset`.
+
+```bash
+pnpm supabase db query "insert into public.plans values ('price_...', 'pro')"
+pnpm dev
+pnpm stripe:listen # in a second terminal
+```
 
 The server checks its config on startup and refuses to run with a live Stripe key.
 
