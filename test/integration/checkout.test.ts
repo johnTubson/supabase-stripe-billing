@@ -56,7 +56,9 @@ describe('starting checkout', () => {
 
     const response = await app.subscribe(owner.id, orgId);
 
-    expect(await response.json()).toEqual({ url: 'https://checkout.stripe.test/cs_test_1' });
+    expect(await response.json()).toEqual({
+      url: expect.stringMatching(/^https:\/\/stripe\.test\/checkout\//) as unknown,
+    });
     expect(stripe.createdCustomers).toEqual([savedWhenCheckoutOpened]);
     const params = stripe.requests.at(-1)?.params;
     expect(Object.fromEntries(params ?? [])).toEqual({
@@ -66,7 +68,7 @@ describe('starting checkout', () => {
       'line_items[0][price]': 'price_local_pro',
       'line_items[0][quantity]': '1',
       success_url: `${APP_URL}/api/billing/return?org=${orgId}`,
-      cancel_url: `${APP_URL}/`,
+      cancel_url: `${APP_URL}/app/${orgId}/billing`,
     });
   });
 
@@ -157,7 +159,9 @@ describe('customer portal', () => {
 
     const response = await app.openPortal(owner.id, orgId);
 
-    expect(await response.json()).toEqual({ url: 'https://billing.stripe.test/bps_1' });
+    expect(await response.json()).toEqual({
+      url: expect.stringMatching(/^https:\/\/stripe\.test\/portal\//) as unknown,
+    });
     expect(stripe.requests.at(-1)?.params.get('customer')).toBe(customer);
   });
 

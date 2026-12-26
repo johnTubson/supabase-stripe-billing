@@ -73,6 +73,13 @@ describe('parseServerEnv', () => {
     ]);
   });
 
+  it('lets the Stripe API move to localhost only, because requests carry the key', () => {
+    expect(problemsFor({ STRIPE_API_URL: 'http://localhost:4000' })).toEqual([]);
+    expect(problemsFor({ STRIPE_API_URL: 'https://stripe.example.com' })).toEqual([
+      'STRIPE_API_URL may only point at localhost',
+    ]);
+  });
+
   it('names every missing variable at once', () => {
     const required = Object.keys(valid);
     const problems = problemsFor(Object.fromEntries(required.map((name) => [name, undefined])));
