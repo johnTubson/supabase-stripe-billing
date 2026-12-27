@@ -1,44 +1,56 @@
 # Supabase Stripe Billing
 
-Team billing on Supabase and Stripe. The goal: a team's access always ends up matching Stripe, even when webhooks are late, repeated, out of order or lost.
+**Team billing that repairs itself: a team's access always ends up matching Stripe, even when webhooks are late, repeated, out of order or lost.**
 
-**Status: in development.** The billing backend, the app screens and the failure lab work and are tested. The whole journey has also run against a real Stripe sandbox. Nothing is deployed yet.
+**[Try the live demo](https://supabase-stripe-billing.vercel.app)**. It needs no signup and runs in Stripe test mode. Pay with card `4242 4242 4242 4242`, any future date and any CVC.
 
-## The failure lab
+## Break it yourself
 
-`pnpm demo` opens an app where you can break billing and watch it recover. No signup and no Stripe account: a small stand-in for Stripe runs next to the app. You get two sample teams of your own.
+1. Start the demo and subscribe to Pro.
+2. Open the Failure Lab and press **Drop Webhook & Cancel**. Stripe now says canceled, but the app still says active.
+3. Press **Reconcile Now**. The app finds the difference, repairs it and logs both versions.
 
-- **Lose a webhook.** The subscription is canceled in Stripe, but the app still says Pro. Run the reconciler and it finds the difference, repairs it and logs both versions.
-- **Send one webhook three times.** One sync runs and two duplicates are ignored.
-- **Stall a worker.** A second worker takes over, and the late write from the first is rejected.
-- **Read another team's projects.** The query runs as you, and row level security returns nothing.
+The lab can also send one webhook three times, stall a worker halfway through a sync, and try to read another team's projects. The timeline shows the app's own log lines. The app simulates the faults, not Stripe. They affect only your team, and dropped webhooks end after 10 minutes.
 
-The timeline shows the app's own log lines. The app simulates the faults, not Stripe. They affect only your team and end after 10 minutes. The lab code loads only when `DEMO_MODE` is on.
+## Claims and evidence
 
-## How it stays correct
+| Claim                                  | Evidence                                                                                                                                                      |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Forged or altered webhooks are refused | [Signature tests](test/integration/webhook-sync.test.ts) with a missing, wrong and expired signature, and a body changed after signing                        |
+| Repeated events do no extra work       | [Ten copies of one event at once](test/integration/webhook-sync.test.ts) cause one sync                                                                       |
+| Late events can't bring back old state | [Every order of events, and a worker that stalls](test/integration/webhook-sync.test.ts)                                                                      |
+| Lost webhooks are found and repaired   | [Each kind of event lost in turn](test/integration/reconcile.test.ts), and the live demo                                                                      |
+| One team can't read another's data     | [Every role against every table](supabase/tests/database/020_isolation_matrix.test.sql), and again [through the real API](test/integration/isolation.test.ts) |
+| Those isolation tests catch mistakes   | [A script](scripts/mutation-check.mjs) breaks over 300 rules and permissions, one at a time, and expects the tests to fail each time                          |
+| A failed payment has a clear outcome   | [Access tests](supabase/tests/database/050_access.test.sql) up to one second before and after the 7 days end                                                  |
+| It can be run in production            | [Health report](https://supabase-stripe-billing.vercel.app/api/health) and [runbook](docs/RUNBOOK.md)                                                         |
 
-- **A Stripe event is only a signal.** The sync worker fetches the customer's current state from Stripe and saves that, so late or repeated events can't bring back old data.
-- **Stripe gets a quick answer.** The webhook checks the signature, saves the event and its job in one transaction, and replies. The sync runs after that. If the save fails, Stripe gets an error and sends the event again.
-- **One job per customer.** A worker holds a lease with a token. If it stalls and another worker takes over, the old token can't write. Failed syncs back off, and stop with an error in the log after 8 attempts.
-- **Lost webhooks are found.** A reconciler lists every subscription in Stripe, compares it with the database in one query, and queues only the customers that differ. It waits two minutes before repairing, so a webhook that was only slow isn't logged as lost.
-- **Paying is never proved by a URL.** The page after checkout asks for a sync and waits for the database to say Pro. A team that already has a subscription in Stripe can't start a second checkout.
+## How it works
+
+```mermaid
+flowchart LR
+  Stripe -- signed event --> Webhook[Webhook route]
+  Webhook -- event and job,<br/>one transaction --> Queue[(Queue:<br/>one row per customer)]
+  Return[Page after checkout] --> Queue
+  Reconciler[Hourly reconciler] -- customers that differ --> Queue
+  Queue -- lease and token --> Worker[Sync worker]
+  Worker -- fetch all subscriptions --> Stripe
+  Worker -- save if the token<br/>is still valid --> DB[(Subscriptions)]
+  DB -- row level security --> App[Team pages]
+```
+
+- **A Stripe event is only a signal.** The worker fetches the customer's current state from Stripe and saves that. [Why](docs/decisions/0001-refetch-instead-of-trusting-events.md)
+- **One job per customer.** A worker holds a lease with a token. If it stalls and another takes over, the old token can't write. [Why](docs/decisions/0002-one-queue-row-per-customer.md)
+- **The database keeps teams apart.** Row level security covers every table, and signed-in users change data through a few checked functions. [Why](docs/decisions/0003-isolation-in-the-database.md)
+- **Stripe gets a quick answer.** The webhook saves the event and its job, then replies. If the save fails, Stripe gets an error and sends the event again.
+- **Lost webhooks are found.** Every hour the reconciler lists all subscriptions in Stripe and compares them with the database in one query. It waits two minutes before a repair, so a webhook that was only slow isn't logged as lost.
+- **Paying is never proved by a URL.** The page after checkout asks for a sync and waits for the database to say Pro.
 - **Access is worked out when it's read.** A failed payment keeps Pro for 7 days, then drops to Free on time without a scheduled job.
-- **Silence is noticed.** `/api/health` turns to 503 when a sync is late or gave up, or when a scheduled job stops running.
-- **The database keeps teams apart.** Row level security covers every table, and signed-in users can only write through a few checked functions.
+- **Silence is noticed.** The health report turns to 503 when a sync is late or gave up, or when a scheduled job stops running.
 
-The rules live in [supabase/migrations](supabase/migrations). The webhook and worker are in [src/server/billing](src/server/billing), and the lab in [src/server/demo](src/server/demo).
+The rules live in [supabase/migrations](supabase/migrations). The webhook, worker and reconciler are in [src/server/billing](src/server/billing), and the lab in [src/server/demo](src/server/demo). The lab's code loads only when `DEMO_MODE` is on.
 
-## In production
-
-`pg_cron` asks the app to run due syncs every minute and to reconcile every hour. Its address and secret live in Supabase Vault. Without them it calls nobody, so a local database stays quiet.
-
-A public demo also gets visitors who mean harm. Guest sign-in needs a Cloudflare Turnstile check, which Supabase verifies, so calling Supabase directly doesn't get around it. Checkout and the lab have limits per team. Demo teams, their visitors and their Stripe customers are deleted after about a day.
-
-[docs/RUNBOOK.md](docs/RUNBOOK.md) says what to do when something breaks.
-
-## Stack
-
-Next.js 16, TypeScript, Supabase (Auth and Postgres), Stripe test mode, Zod, Vitest, pgTAP, Playwright.
+Built with Next.js 16, TypeScript, Supabase (Auth, Postgres, `pg_cron`, Vault), Stripe, Zod, Vitest, pgTAP and Playwright. The demo runs on Vercel and Supabase.
 
 ## Run it
 
@@ -51,7 +63,7 @@ pnpm env:local
 pnpm demo
 ```
 
-Then open http://localhost:3000.
+Then open http://localhost:3000. `pnpm demo` runs a small stand-in for Stripe next to the app, so you need no Stripe account.
 
 `pnpm env:local` writes `.env.local` with the local Supabase keys and fresh random secrets. The Stripe values are placeholders, which is enough for `pnpm demo`.
 
@@ -76,6 +88,7 @@ The server checks its config on startup and refuses to run with a live Stripe ke
 
 ```bash
 pnpm exec playwright install chromium
+pnpm db:reset # the tests expect an empty database
 pnpm check
 ```
 
@@ -86,6 +99,15 @@ pnpm test:mutation
 ```
 
 This checks the database tests themselves. It breaks one rule at a time in a throwaway copy of the database, such as dropping a policy or skipping a role check, and expects the tests to fail. It takes a few minutes.
+
+## Limits
+
+- It is a demo in Stripe test mode and has never handled real customers. The server refuses to start with a live key.
+- There is no tax, refund, dispute or multi-currency handling, and one paid plan.
+- A subscription must have exactly one item. The app reports others as errors instead of guessing.
+- A webhook that is lost completely can take a little over an hour to be repaired.
+- The reconciler has 40 seconds to read the whole Stripe account. A large account needs a longer limit.
+- The hosted database has no backup routine, because it holds only demo data. Demo teams are deleted after about a day.
 
 ## License
 

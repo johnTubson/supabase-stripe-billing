@@ -5,7 +5,7 @@ What to do when the deployed app misbehaves. The app runs on Vercel, the databas
 Start with the health report. It needs no login and holds no customer data.
 
 ```bash
-curl -s https://YOUR-DOMAIN/api/health
+curl -s https://supabase-stripe-billing.vercel.app/api/health
 ```
 
 It answers 200 when all is well and 503 when something needs attention.
