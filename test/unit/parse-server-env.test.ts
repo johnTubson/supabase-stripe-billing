@@ -32,11 +32,19 @@ describe('parseServerEnv', () => {
     ['true', true],
     ['false', false],
   ])('reads DEMO_MODE=%s as %s', (value, expected) => {
-    expect(parseServerEnv({ ...valid, DEMO_MODE: value }).DEMO_MODE).toBe(expected);
+    const env = { ...valid, DEMO_MODE: value, TURNSTILE_SITE_KEY: '0xexample' };
+    expect(parseServerEnv(env).DEMO_MODE).toBe(expected);
   });
 
   it.each(['1', 'TRUE', 'yes', ''])('rejects DEMO_MODE=%j instead of guessing', (value) => {
     expect(problemsFor({ DEMO_MODE: value })).toEqual(['DEMO_MODE must be "true" or "false"']);
+  });
+
+  it('refuses a public demo without a Turnstile key, and allows it on localhost', () => {
+    expect(problemsFor({ DEMO_MODE: 'true' })).toEqual([
+      'TURNSTILE_SITE_KEY is required for a public demo',
+    ]);
+    expect(problemsFor({ DEMO_MODE: 'true', APP_URL: 'http://localhost:3000' })).toEqual([]);
   });
 
   it('accepts a restricted test key', () => {

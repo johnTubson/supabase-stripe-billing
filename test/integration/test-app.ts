@@ -2,6 +2,7 @@ import { handleCheckoutReturn, handleHostedPageRequest } from '@/server/billing/
 import { createBillingStore } from '@/server/billing/billing-store';
 import { createCheckout, type BillingActor, type Checkout } from '@/server/billing/checkout';
 import { handleCronRequest } from '@/server/billing/cron-request';
+import { createRateLimiter } from '@/server/billing/rate-limiter';
 import { reconcile } from '@/server/billing/reconciler';
 import { handleStripeWebhook } from '@/server/billing/stripe-webhook';
 import { createSyncStore, type SyncStore } from '@/server/billing/sync-store';
@@ -42,6 +43,7 @@ export class TestApp {
       stripe: this.stripe,
       billing: createBillingStore(client),
       sync: this.store,
+      limiter: createRateLimiter(client),
       appUrl: APP_URL,
     });
     this.worker = createSyncWorker({ store: this.store, stripe: this.stripe, log: this.log });

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createRateLimiter } from '@/server/billing/rate-limiter';
 import { handleStripeWebhook } from '@/server/billing/stripe-webhook';
 import { createServiceClient } from '@/server/db/service-client';
 import { createDemoServices, type DemoServices } from '@/server/demo/demo-services';
@@ -85,10 +86,10 @@ beforeEach(async () => {
     fetch: fake.fetch,
   });
   const client = createServiceClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SECRET_KEY);
-  services = createDemoServices(client, stripe, WEBHOOK_SECRET, defer);
+  services = createDemoServices(client, stripe, createRateLimiter(client), WEBHOOK_SECRET, defer);
   visitor = await createUser();
   visitors.push(visitor.id);
-  orgId = await services.demo.start(visitor.id);
+  orgId = (await services.demo.start(visitor.id)) ?? '';
   customerId = await subscribeTeam(orgId);
 });
 
@@ -194,6 +195,25 @@ describe('who may use the lab', () => {
       expect(await services.lab.view({ orgId, userId })).toBeNull();
     }
     expect(fake.requests).toHaveLength(requests);
+  });
+
+  it('stops a team that will not stop, and only that team', async () => {
+    const actor = { orgId, userId: visitor.id };
+    await query('insert into private.rate_limits (org_id, action, used) values ($1, $2, 40)', [
+      orgId,
+      'lab',
+    ]);
+    const requests = fake.requests.length;
+    expect(await services.lab.run(actor, 'send_three')).toBe('too_many');
+    expect(fake.requests).toHaveLength(requests);
+
+    const other = await createUser();
+    visitors.push(other.id);
+    const otherOrg = (await services.demo.start(other.id)) ?? '';
+    await subscribeTeam(otherOrg);
+    expect(await services.lab.run({ orgId: otherOrg, userId: other.id }, 'send_three')).toBe(
+      'done',
+    );
   });
 
   it('refuses a team that is not part of the demo, even to its owner', async () => {

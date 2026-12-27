@@ -1,7 +1,29 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 
+const TURNSTILE = 'https://challenges.cloudflare.com/**';
+
+/** Stands in for Cloudflare: a widget that passes at once and adds its form field, as theirs does. */
+async function passHumanCheck(page: Page): Promise<void> {
+  await page.route(TURNSTILE, (route) =>
+    route.fulfill({
+      contentType: 'text/javascript',
+      body: `window.turnstile = {
+        render(container, { callback }) {
+          const field = document.createElement('input');
+          Object.assign(field, { type: 'hidden', name: 'cf-turnstile-response', value: 'passed' });
+          container.append(field);
+          setTimeout(callback);
+          return 'widget';
+        },
+        remove() {},
+      };`,
+    }),
+  );
+}
+
 async function startDemo(page: Page): Promise<void> {
+  await passHumanCheck(page);
   await page.goto('/');
   await page.getByRole('button', { name: 'Try the Demo' }).click();
   await expect(page.getByRole('heading', { name: 'Free Plan' })).toBeVisible();
@@ -23,6 +45,15 @@ async function openLab(page: Page): Promise<void> {
 
 const timeline = (page: Page): ReturnType<Page['locator']> =>
   page.locator('section', { has: page.getByRole('heading', { name: 'Timeline' }) });
+
+test('nobody gets in without the human check, and a blocked check says so', async ({ page }) => {
+  await page.route(TURNSTILE, (route) => route.abort());
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Try the Demo' }).click();
+  await expect(page.getByText('The check could not load.')).toBeVisible();
+  await expect(page).toHaveURL('/');
+  expect(await page.context().cookies()).toEqual([]);
+});
 
 test('a visitor pays, gets Pro and can add more projects', async ({ page }) => {
   await startDemo(page);
@@ -162,6 +193,7 @@ test('the demo works with the keyboard alone', async ({ page }) => {
       await expect(target).toBeFocused({ timeout: 50 });
     }).toPass({ intervals: [0] });
   };
+  await passHumanCheck(page);
   await page.goto('/');
   await pressUntilFocused('Skip to Content');
   await pressUntilFocused('Try the Demo');

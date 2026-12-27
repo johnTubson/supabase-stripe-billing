@@ -29,7 +29,14 @@ export interface FakeInvoice {
 }
 
 export interface FakeRequest {
-  readonly resource: 'subscriptions' | 'invoices' | 'customers' | 'checkout' | 'portal' | 'cancel';
+  readonly resource:
+    | 'subscriptions'
+    | 'invoices'
+    | 'customers'
+    | 'checkout'
+    | 'portal'
+    | 'cancel'
+    | 'delete_customer';
   readonly page: number;
   readonly params: URLSearchParams;
 }
@@ -47,7 +54,7 @@ function whenAborted(signal: AbortSignal | null | undefined): Promise<never> {
   });
 }
 
-const SUBSCRIPTION_PATH = /^\/v1\/subscriptions\/([^/]+)$/;
+const DELETE_PATH = /^\/v1\/(subscriptions|customers)\/([^/]+)$/;
 
 const RESOURCES: ReadonlyMap<string, FakeRequest['resource']> = new Map([
   ['GET /v1/subscriptions', 'subscriptions'],
@@ -73,6 +80,7 @@ export class FakeStripe {
   private readonly subscriptions = new Map<string, FakeSubscription>();
   private readonly invoices = new Map<string, FakeInvoice>();
   private readonly customersByKey = new Map<string, string>();
+  private readonly deletedCustomers = new Set<string>();
   private readonly runningKeys = new Set<string>();
 
   putSubscription(subscription: FakeSubscription): void {
@@ -93,10 +101,12 @@ export class FakeStripe {
 
   readonly fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : input);
-    const target = SUBSCRIPTION_PATH.exec(url.pathname)?.[1];
+    const [, collection, target] = DELETE_PATH.exec(url.pathname) ?? [];
     const resource =
       target !== undefined && init?.method === 'DELETE'
-        ? 'cancel'
+        ? collection === 'customers'
+          ? 'delete_customer'
+          : 'cancel'
         : RESOURCES.get(`${init?.method ?? 'GET'} ${url.pathname}`);
     if (resource === undefined) return stripeError(404, 'invalid_request_error');
 
@@ -155,6 +165,15 @@ export class FakeStripe {
         this.putSubscription(canceled);
         this.onChange(canceled, 'customer.subscription.deleted');
         return Response.json(subscriptionBody(canceled));
+      }
+      case 'delete_customer': {
+        const id = params.get('id') ?? '';
+        if (this.deletedCustomers.has(id)) return stripeError(404, 'invalid_request_error');
+        this.deletedCustomers.add(id);
+        for (const row of this.findSubscriptions(new URLSearchParams({ customer: id }))) {
+          this.putSubscription({ ...row, status: 'canceled' });
+        }
+        return Response.json({ id, object: 'customer', deleted: true });
       }
       default:
         return resource satisfies never;

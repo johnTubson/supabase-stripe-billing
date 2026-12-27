@@ -15,6 +15,8 @@ const env = {
   STRIPE_API_URL: `http://127.0.0.1:${port + 1000}`,
   STRIPE_SECRET_KEY: 'sk_test_local_demo',
   STRIPE_WEBHOOK_SECRET: 'whsec_local_demo',
+  // Cloudflare's test key, which always passes. The browser tests answer for Cloudflare.
+  ...(command === 'start' && { TURNSTILE_SITE_KEY: '1x00000000000000000000AA' }),
 };
 
 const children = [
