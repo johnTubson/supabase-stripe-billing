@@ -4,6 +4,10 @@
 
 **[Try the live demo](https://supabase-stripe-billing.vercel.app)**. It needs no signup and runs in Stripe test mode. Pay with card `4242 4242 4242 4242`, any future date and any CVC.
 
+![A subscription is canceled in Stripe and the webhook is lost. The app still says active until the reconciler repairs it.](docs/images/demo.gif)
+
+Recorded with `pnpm demo`, which uses a local stand-in for Stripe.
+
 ## Break it yourself
 
 1. Start the demo and subscribe to Pro.
@@ -51,6 +55,16 @@ flowchart LR
 The rules live in [supabase/migrations](supabase/migrations). The webhook, worker and reconciler are in [src/server/billing](src/server/billing), and the lab in [src/server/demo](src/server/demo). The lab's code loads only when `DEMO_MODE` is on.
 
 Built with Next.js 16, TypeScript, Supabase (Auth, Postgres, `pg_cron`, Vault), Stripe, Zod, Vitest, pgTAP and Playwright. The demo runs on Vercel and Supabase.
+
+## Speed
+
+Measured on 27 December 2026 with a production build, the database and the Stripe stand-in all on one laptop (Intel i7-3840QM, 16 GB). This is the app's own share of the time. Real use adds the network, and Stripe's time to answer and to send the webhook.
+
+| What                                | Samples | Median | 95th percentile |
+| ----------------------------------- | ------- | ------ | --------------- |
+| Webhook reply, one at a time        | 200     | 18 ms  | 29 ms           |
+| Webhook reply, ten at once          | 200     | 131 ms | 226 ms          |
+| From payment to Pro in the database | 50      | 33 ms  | 49 ms           |
 
 ## Run it
 
