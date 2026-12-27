@@ -2,7 +2,7 @@
 
 Team billing on Supabase and Stripe. The goal: a team's access always ends up matching Stripe, even when webhooks are late, repeated, out of order or lost.
 
-**Status: in development.** The billing backend, the app screens and the failure lab work and are tested. The whole journey has also run against a real Stripe sandbox. Nothing is deployed.
+**Status: in development.** The billing backend, the app screens and the failure lab work and are tested. The whole journey has also run against a real Stripe sandbox. Nothing is deployed yet.
 
 ## The failure lab
 
@@ -23,9 +23,18 @@ The timeline shows the app's own log lines. The app simulates the faults, not St
 - **Lost webhooks are found.** A reconciler lists every subscription in Stripe, compares it with the database in one query, and queues only the customers that differ. It waits two minutes before repairing, so a webhook that was only slow isn't logged as lost.
 - **Paying is never proved by a URL.** The page after checkout asks for a sync and waits for the database to say Pro. A team that already has a subscription in Stripe can't start a second checkout.
 - **Access is worked out when it's read.** A failed payment keeps Pro for 7 days, then drops to Free on time without a scheduled job.
+- **Silence is noticed.** `/api/health` turns to 503 when a sync is late or gave up, or when a scheduled job stops running.
 - **The database keeps teams apart.** Row level security covers every table, and signed-in users can only write through a few checked functions.
 
 The rules live in [supabase/migrations](supabase/migrations). The webhook and worker are in [src/server/billing](src/server/billing), and the lab in [src/server/demo](src/server/demo).
+
+## In production
+
+`pg_cron` asks the app to run due syncs every minute and to reconcile every hour. Its address and secret live in Supabase Vault. Without them it calls nobody, so a local database stays quiet.
+
+A public demo also gets visitors who mean harm. Guest sign-in needs a Cloudflare Turnstile check, which Supabase verifies, so calling Supabase directly doesn't get around it. Checkout and the lab have limits per team. Demo teams, their visitors and their Stripe customers are deleted after about a day.
+
+[docs/RUNBOOK.md](docs/RUNBOOK.md) says what to do when something breaks.
 
 ## Stack
 
