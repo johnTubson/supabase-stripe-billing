@@ -57,7 +57,8 @@ const GENERATED = `
     where schemaname in ('public', 'private')
   ), functions as (
     select p.oid, p.oid::regprocedure::text as name from pg_proc p
-    where p.pronamespace in ('public'::regnamespace, 'authz'::regnamespace)
+    where p.pronamespace in
+      ('public'::regnamespace, 'authz'::regnamespace, 'private'::regnamespace)
   ), roles (role) as (values ('anon'), ('authenticated'))
   select format('alter table %s disable row level security', name) from tables
   union all
@@ -140,6 +141,29 @@ const BODY_EDITS = [
   ['public.queue_differences(jsonb,integer)', "s.status <> 'canceled'", 'false'],
   ['public.queue_differences(jsonb,integer)', 'or s.id is null', ''],
   ['public.queue_differences(jsonb,integer)', '(s.status,', '(r.status,'],
+  ['private.sweep_if_due()', 'q.requested_seq > q.done_seq and', ''],
+  ['private.sweep_if_due()', 'q.next_attempt_at <= now()', 'true'],
+  ['private.sweep_if_due()', 'q.attempts < 8', 'true'],
+  ['public.use_rate_limit(uuid,text,integer,integer)', 'r.used <= p_limit', 'r.used < p_limit'],
+  ['public.use_rate_limit(uuid,text,integer,integer)', 'then 1 else', 'then r.used + 1 else'],
+  [
+    'public.use_rate_limit(uuid,text,integer,integer)',
+    'then now() else r.window_started_at',
+    'then now() else now()',
+  ],
+  ['public.get_health()', 'q.attempts >= 8', 'q.attempts > 8'],
+  ['public.get_health()', 'q.attempts < 8', 'true'],
+  ['public.get_health()', 'q.lease_expires_at is null or', 'true or'],
+  ['public.list_expired_demo_teams(integer)', 'o.is_demo and', ''],
+  ['public.list_expired_demo_teams(integer)', "interval '24 hours'", "interval '1 hour'"],
+  ['public.delete_expired_demo_teams(uuid[])', 'and o.is_demo', ''],
+  ['public.delete_expired_demo_teams(uuid[])', "interval '24 hours'", "interval '1 hour'"],
+  ['public.delete_expired_demo_teams(uuid[])', 'o.id = any(p_orgs) and', ''],
+  ['public.finish_demo_cleanup()', 'u.is_anonymous and', ''],
+  ['public.finish_demo_cleanup()', "interval '24 hours'", "interval '1 hour'"],
+  ['public.finish_demo_cleanup()', 'm.user_id = u.id', 'false'],
+  ['public.create_organization(text)', '>= 10', '> 10'],
+  ['public.create_organization(text)', 'm.user_id = v_user', 'true'],
   ...['price_id', 'cancel_at_period_end', 'current_period_end', 'past_due_since'].map((column) => [
     'public.queue_differences(jsonb,integer)',
     `s.${column}`,
@@ -184,7 +208,9 @@ await admin('postgres', `create database ${TEMPLATE} template template0`);
 const survivors = [];
 let total = 0;
 try {
-  const dump = await run(['pg_dump', '-U', 'supabase_admin', 'postgres']);
+  // pg_cron can only exist in one database, so the copy goes without it.
+  const skipped = ['--exclude-extension=pg_cron', '--exclude-schema=cron'];
+  const dump = await run(['pg_dump', '-U', 'supabase_admin', ...skipped, 'postgres']);
   if (!dump.ok) throw new Error(dump.stderr);
   await admin(TEMPLATE, dump.stdout);
   await admin(TEMPLATE, 'create extension if not exists pgtap with schema extensions');

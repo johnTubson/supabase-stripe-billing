@@ -220,15 +220,26 @@ export type Database = {
       };
       create_organization: { Args: { p_name: string }; Returns: string };
       create_project: { Args: { p_name: string; p_org: string }; Returns: string };
+      delete_expired_demo_teams: { Args: { p_orgs: string[] }; Returns: undefined };
       fail_sync_job: {
         Args: { p_customer: string; p_error_code: string; p_lease_token: string };
         Returns: string;
       };
+      finish_demo_cleanup: { Args: Record<PropertyKey, never>; Returns: number };
       get_billing_account: {
         Args: { p_org: string; p_user: string };
         Returns: {
           pro_price_id: string;
           stripe_customer_id: string;
+        }[];
+      };
+      get_health: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          last_cleanup_at: string;
+          last_reconcile_at: string;
+          oldest_due_seconds: number;
+          stopped_jobs: number;
         }[];
       };
       get_lab: { Args: { p_org: string; p_user: string }; Returns: Json };
@@ -260,6 +271,13 @@ export type Database = {
         Returns: string;
       };
       is_webhook_dropped: { Args: { p_customer: string }; Returns: boolean };
+      list_expired_demo_teams: {
+        Args: { p_limit: number };
+        Returns: {
+          org_id: string;
+          stripe_customer_id: string;
+        }[];
+      };
       queue_differences: {
         Args: { p_delay_seconds: number; p_subscriptions: Json };
         Returns: number;
@@ -273,6 +291,10 @@ export type Database = {
       save_billing_customer: { Args: { p_customer: string; p_org: string }; Returns: string };
       set_webhook_drop: { Args: { p_dropping: boolean; p_org: string }; Returns: undefined };
       start_demo: { Args: { p_user: string }; Returns: string };
+      use_rate_limit: {
+        Args: { p_action: string; p_limit: number; p_org: string; p_window_seconds: number };
+        Returns: boolean;
+      };
     };
     Enums: {
       org_role: 'owner' | 'admin' | 'member';
