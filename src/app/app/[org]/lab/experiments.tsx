@@ -56,6 +56,7 @@ const PROBLEMS = {
   forbidden: 'You cannot run experiments on this team.',
   no_customer: 'Subscribe to Pro in Billing first.',
   not_subscribed: 'There is no live subscription to cancel. Subscribe again in Billing.',
+  too_many: 'Your team ran many experiments. Try again in 10 minutes.',
   failed: 'The experiment did not finish. Try again in a moment.',
 } as const satisfies Record<Exclude<ExperimentResult, 'done'>, string>;
 

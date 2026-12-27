@@ -15,6 +15,7 @@ const LABELS = {
 const PROBLEMS: Readonly<Record<string, string>> = {
   already_subscribed: 'Your team already has a subscription. Reload the page in a moment.',
   not_signed_in: 'Your session ended. Go back to the start page.',
+  too_many_requests: 'Your team opened Stripe very often. Try again in 10 minutes.',
   forbidden: 'Only owners and admins can change the plan.',
 };
 

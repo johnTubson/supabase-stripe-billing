@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { SyncStoreError } from '@/server/billing/sync-store';
 import type { ServiceClient } from '@/server/db/service-client';
 import type { LogFields } from '@/server/logging/logger';
+import { FOREIGN_KEY_VIOLATION } from '@/server/orgs/postgres-codes';
 
 const subscriptionsSchema = z.array(z.object({ id: z.string(), status: z.string() }));
 
@@ -30,6 +31,12 @@ const labSchema = z.object({
   ),
 });
 
+const expiredTeamsSchema = z.array(
+  z
+    .object({ org_id: z.uuid(), stripe_customer_id: z.string().nullable() })
+    .transform((row) => ({ orgId: row.org_id, customerId: row.stripe_customer_id })),
+);
+
 export type LabState = z.infer<typeof labSchema>;
 
 export interface LabEvent {
@@ -39,14 +46,27 @@ export interface LabEvent {
   readonly at: Date;
 }
 
+export interface ExpiredTeam {
+  readonly orgId: string;
+  readonly customerId: string | null;
+}
+
 export interface DemoStore {
-  /** Creates the visitor's teams once, and returns the one to open first. */
-  start(userId: string): Promise<string>;
+  /**
+   * Creates the visitor's teams once, and returns the one to open first. Null when the cleanup has
+   * deleted this visitor, whose session cookie can outlive them by an hour.
+   */
+  start(userId: string): Promise<string | null>;
   /** Null when the user does not manage a demo team with this id. */
   getLab(orgId: string, userId: string): Promise<LabState | null>;
   setWebhookDrop(orgId: string, dropping: boolean): Promise<void>;
   isWebhookDropped(customerId: string): Promise<boolean>;
   recordEvents(events: readonly LabEvent[]): Promise<void>;
+  /** Demo teams older than a day, oldest first. */
+  listExpiredTeams(limit: number): Promise<readonly ExpiredTeam[]>;
+  deleteExpiredTeams(orgIds: readonly string[]): Promise<void>;
+  /** Deletes visitors without a team, notes the time and returns how many are gone. */
+  finishCleanup(): Promise<number>;
 }
 
 export function createDemoStore(client: ServiceClient): DemoStore {
@@ -56,6 +76,7 @@ export function createDemoStore(client: ServiceClient): DemoStore {
   return {
     async start(userId) {
       const result = await client.rpc('start_demo', { p_user: userId });
+      if (result.error?.code === FOREIGN_KEY_VIOLATION) return null;
       check(result);
       return z.uuid().parse(result.data);
     },
@@ -80,6 +101,19 @@ export function createDemoStore(client: ServiceClient): DemoStore {
         at: at.toISOString(),
       }));
       check(await client.rpc('record_lab_events', { p_events: lines }));
+    },
+    async listExpiredTeams(limit) {
+      const result = await client.rpc('list_expired_demo_teams', { p_limit: limit });
+      check(result);
+      return expiredTeamsSchema.parse(result.data);
+    },
+    async deleteExpiredTeams(orgIds) {
+      check(await client.rpc('delete_expired_demo_teams', { p_orgs: [...orgIds] }));
+    },
+    async finishCleanup() {
+      const result = await client.rpc('finish_demo_cleanup');
+      check(result);
+      return z.int().parse(result.data);
     },
   };
 }

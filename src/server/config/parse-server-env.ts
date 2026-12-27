@@ -38,6 +38,8 @@ const serverEnvSchema = z
       .default('false')
       .transform((value) => value === 'true'),
     APP_URL: webUrl,
+    // Only the public half. Supabase holds the secret one and checks every guest sign-in with it.
+    TURNSTILE_SITE_KEY: matching(/^\dx\S+$/, 'must be a Turnstile site key').optional(),
     // Points the SDK at the stand-in from `pnpm demo`. Never at another host: requests carry the key.
     STRIPE_API_URL: webUrl
       .refine((value) => LOCAL_HOSTS.has(URL.parse(value)?.hostname ?? ''), {
@@ -49,6 +51,13 @@ const serverEnvSchema = z
     path: ['CRON_SECRET'],
     error: 'must be different from SYNC_SECRET',
   })
+  .refine(
+    (env) =>
+      !env.DEMO_MODE ||
+      env.TURNSTILE_SITE_KEY !== undefined ||
+      LOCAL_HOSTS.has(URL.parse(env.APP_URL)?.hostname ?? ''),
+    { path: ['TURNSTILE_SITE_KEY'], error: 'is required for a public demo' },
+  )
   .readonly();
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;

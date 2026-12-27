@@ -2,10 +2,15 @@ import type { StripeGateway } from '@/server/stripe/gateway';
 
 import type { BillingAccount, BillingStore } from './billing-store';
 import { isLive } from './live-subscription';
+import type { RateLimiter } from './rate-limiter';
 import type { SyncStore } from './sync-store';
 
 export type BillingRefusalReason =
-  'forbidden' | 'already_subscribed' | 'no_billing_account' | 'plan_not_for_sale';
+  | 'forbidden'
+  | 'already_subscribed'
+  | 'no_billing_account'
+  | 'plan_not_for_sale'
+  | 'too_many_requests';
 
 export class BillingRefusal extends Error {
   override readonly name = 'BillingRefusal';
@@ -37,10 +42,11 @@ interface CheckoutDeps {
   >;
   readonly billing: BillingStore;
   readonly sync: Pick<SyncStore, 'requestSync'>;
+  readonly limiter: RateLimiter;
   readonly appUrl: string;
 }
 
-export function createCheckout({ stripe, billing, sync, appUrl }: CheckoutDeps): Checkout {
+export function createCheckout({ stripe, billing, sync, limiter, appUrl }: CheckoutDeps): Checkout {
   const billingPageFor = (orgId: string): string => new URL(`/app/${orgId}/billing`, appUrl).href;
 
   async function accountFor({ orgId, userId }: BillingActor): Promise<BillingAccount> {
@@ -53,6 +59,10 @@ export function createCheckout({ stripe, billing, sync, appUrl }: CheckoutDeps):
     const { customerId } = await accountFor(actor);
     if (customerId === null) throw new BillingRefusal('no_billing_account');
     return customerId;
+  }
+
+  async function refuseTooMany(orgId: string): Promise<void> {
+    if (!(await limiter.allow(orgId, 'billing'))) throw new BillingRefusal('too_many_requests');
   }
 
   /** Asks Stripe, not the database: a lost webhook must not let a team pay twice. */
@@ -68,6 +78,7 @@ export function createCheckout({ stripe, billing, sync, appUrl }: CheckoutDeps):
       const { orgId } = actor;
       const { customerId: existing, proPriceId } = await accountFor(actor);
       if (proPriceId === null) throw new BillingRefusal('plan_not_for_sale');
+      await refuseTooMany(orgId);
 
       // Saved before anyone can pay, because events for unknown customers are ignored.
       const customerId =
@@ -87,6 +98,7 @@ export function createCheckout({ stripe, billing, sync, appUrl }: CheckoutDeps):
 
     async openPortal(actor) {
       const customerId = await existingCustomerFor(actor);
+      await refuseTooMany(actor.orgId);
       return stripe.createPortalUrl(customerId, billingPageFor(actor.orgId));
     },
 

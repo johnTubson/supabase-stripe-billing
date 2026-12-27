@@ -227,6 +227,15 @@ export function createStripeGateway({
       }
     },
 
+    async deleteCustomer(customerId): Promise<void> {
+      try {
+        await stripe.customers.del(customerId);
+      } catch (error) {
+        if (error instanceof Stripe.errors.StripeError && error.statusCode === 404) return;
+        throw toGatewayError(error);
+      }
+    },
+
     async createPortalUrl(customer, returnUrl): Promise<string> {
       try {
         const session = await stripe.billingPortal.sessions.create({

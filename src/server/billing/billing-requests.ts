@@ -20,6 +20,7 @@ const REFUSAL_STATUS = {
   already_subscribed: 409,
   no_billing_account: 409,
   plan_not_for_sale: 503,
+  too_many_requests: 429,
 } as const satisfies Record<BillingRefusalReason, number>;
 
 interface BillingRequestDeps {

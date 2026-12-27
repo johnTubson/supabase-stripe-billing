@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import type { BillingActor } from '@/server/billing/checkout';
 import { isLive } from '@/server/billing/live-subscription';
+import type { RateLimiter } from '@/server/billing/rate-limiter';
 import { handleStripeWebhook } from '@/server/billing/stripe-webhook';
 import type { SyncStore } from '@/server/billing/sync-store';
 import { createSyncWorker, type SyncWorker } from '@/server/billing/sync-worker';
@@ -16,7 +17,7 @@ import {
 import type { DemoStore, LabState } from './demo-store';
 import type { LabExperiment } from './experiments';
 
-export type LabOutcome = 'done' | 'forbidden' | 'no_customer' | 'not_subscribed';
+export type LabOutcome = 'done' | 'forbidden' | 'no_customer' | 'not_subscribed' | 'too_many';
 
 export interface LabView {
   readonly state: LabState;
@@ -37,6 +38,7 @@ interface LabDeps {
   readonly store: SyncStore;
   readonly createStore: (leaseSeconds: number) => SyncStore;
   readonly worker: SyncWorker;
+  readonly limiter: RateLimiter;
   readonly log: Logger;
   readonly flush: () => Promise<void>;
   readonly sign: (body: string) => string;
@@ -44,7 +46,7 @@ interface LabDeps {
 
 /** Breaks one team on purpose. Everything it runs is the code that serves real webhooks. */
 export function createLab(deps: LabDeps): Lab {
-  const { demo, stripe, store, createStore, worker, log, flush, sign } = deps;
+  const { demo, stripe, store, createStore, worker, limiter, log, flush, sign } = deps;
 
   async function dropAndCancel(orgId: string, customerId: string): Promise<LabOutcome> {
     const live = (await stripe.fetchSubscriptions(customerId)).filter(isLive);
@@ -141,6 +143,7 @@ export function createLab(deps: LabDeps): Lab {
       if (state === null) return 'forbidden';
       const { customerId } = state;
       if (customerId === null) return 'no_customer';
+      if (!(await limiter.allow(orgId, 'lab'))) return 'too_many';
       try {
         switch (experiment) {
           case 'drop_and_cancel':
