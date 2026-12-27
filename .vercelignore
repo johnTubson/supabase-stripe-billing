@@ -1,0 +1,13 @@
+# With this file present, Vercel may not read .gitignore, so secrets are listed here too.
+.env*
+.git
+.github
+.next
+.vercel
+node_modules
+*.tsbuildinfo
+docs
+scripts
+supabase
+test
+test-results
